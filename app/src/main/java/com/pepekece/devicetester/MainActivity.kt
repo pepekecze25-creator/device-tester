@@ -10,6 +10,8 @@ import android.media.ToneGenerator
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.bluetooth.BluetoothAdapter
+import android.telephony.TelephonyManager
 import android.os.Bundle
 import android.os.Looper
 import android.view.MotionEvent
@@ -30,6 +32,11 @@ class MainActivity : AppCompatActivity() {
     var buttonEvents: MutableList<String> = mutableListOf()
     var wifiStatus: String = "Checking..."
     var wifiDetail: String = ""
+    var wifiMac: String = "--"
+    var wifiMacDead: Boolean = false
+    var btMac: String = "--"
+    var btMacDead: Boolean = false
+    var imei: String = "--"
     var speakerPlaying: Boolean = false
     private var toneGen: ToneGenerator? = null
 
@@ -87,6 +94,41 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (e: Exception) {
             wifiStatus = "ERROR"
+        }
+
+        // WiFi MAC
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val mac = wm.connectionInfo.macAddress ?: "00:00:00:00:00:00"
+            wifiMac = mac
+            wifiMacDead = mac == "00:00:00:00:00:00" || mac == "--"
+        } catch (e: Exception) {
+            wifiMac = "N/A"
+            wifiMacDead = false
+        }
+
+        // Bluetooth MAC
+        try {
+            val bt = BluetoothAdapter.getDefaultAdapter()
+            if (bt != null) {
+                val mac = bt.address ?: "00:00:00:00:00:00"
+                btMac = mac
+                btMacDead = mac == "00:00:00:00:00:00"
+            } else {
+                btMac = "NO BT"
+                btMacDead = true
+            }
+        } catch (e: Exception) {
+            btMac = "N/A"
+            btMacDead = false
+        }
+
+        // IMEI
+        try {
+            val tm = applicationContext.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            imei = tm.deviceId ?: "N/A"
+        } catch (e: Exception) {
+            imei = "N/A"
         }
     }
 
@@ -335,10 +377,25 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 TestMode.WIFI -> {
-                    canvas.drawText("WIFI TEST", w * 0.5f, h * 0.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.045f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText("CONNECTIVITY TEST", w * 0.5f, h * 0.13f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.045f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+
                     val wc = if (wifiStatus == "CONNECTED") Color.parseColor("#4CAF50") else Color.parseColor("#F44336")
-                    canvas.drawText(wifiStatus, w * 0.5f, h * 0.4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = wc; textSize = w * 0.06f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
-                    if (wifiDetail.isNotEmpty()) canvas.drawText(wifiDetail, w * 0.5f, h * 0.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = w * 0.035f; textAlign = Paint.Align.CENTER })
+                    canvas.drawText("WiFi: $wifiStatus", w * 0.5f, h * 0.22f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = wc; textSize = w * 0.04f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    if (wifiDetail.isNotEmpty()) canvas.drawText(wifiDetail, w * 0.5f, h * 0.28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = w * 0.03f; textAlign = Paint.Align.CENTER })
+
+                    // WiFi MAC
+                    val macColor = if (wifiMacDead) Color.parseColor("#F44336") else Color.parseColor("#C9D1D9")
+                    canvas.drawText("WiFi MAC: $wifiMac", pad + 10f, h * 0.38f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = macColor; textSize = w * 0.032f })
+                    if (wifiMacDead) canvas.drawText("XX WIFI CHIP DEAD XX", w - pad - 10f, h * 0.38f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F44336"); textSize = w * 0.032f; textAlign = Paint.Align.RIGHT; typeface = Typeface.DEFAULT_BOLD })
+
+                    // BT MAC
+                    val btColor = if (btMacDead) Color.parseColor("#F44336") else Color.parseColor("#C9D1D9")
+                    canvas.drawText("BT MAC: $btMac", pad + 10f, h * 0.44f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = btColor; textSize = w * 0.032f })
+                    if (btMacDead) canvas.drawText("XX BT CHIP DEAD XX", w - pad - 10f, h * 0.44f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F44336"); textSize = w * 0.032f; textAlign = Paint.Align.RIGHT; typeface = Typeface.DEFAULT_BOLD })
+
+                    // IMEI
+                    canvas.drawText("IMEI: $imei", pad + 10f, h * 0.50f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.03f })
+
                     canvas.drawText("Tap to re-check | BACK = menu", w * 0.5f, h * 0.95f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.028f; textAlign = Paint.Align.CENTER })
                 }
 
