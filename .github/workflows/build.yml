@@ -65,24 +65,25 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Device-Tester.apk
-          tag_name: v1.0
-          name: "Device Tester v1.0"
+          tag_name: v1.1
+          name: "Device Tester v1.1"
           body: |
-            ## Device Tester v1.0
+            ## Device Tester v1.1
 
-            Full device diagnostic - test before buying/selling a phone.
+            All-in-one device diagnostic.
 
             ### Tests:
-            - **TOUCH** - tap screen, see dots where you touch (find dead zones)
-            - **SPEAKER** - play beep tone, test both speakers
-            - **WIFI** - check connection, IP, status
-            - **DISPLAY** - solid colors (white, black, R, G, B) for dead pixels
-            - **BUTTONS** - press physical buttons, see which register
+            - TOUCH - find dead zones
+            - SPEAKER - play beep
+            - WIFI - connection check
+            - DISPLAY - solid colors (dead pixels)
+            - BUTTONS - test physical keys
+            - GPS - accuracy + verdict (NEW)
 
             ### Features:
-            - Auto 100% brightness on open
+            - 100% brightness on open
             - Screen stays on
-            - Fullscreen mode
+            - Fullscreen
           draft: false
           prerelease: false
         env:
