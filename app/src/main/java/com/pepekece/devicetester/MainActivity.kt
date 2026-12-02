@@ -202,37 +202,12 @@ class MainActivity : AppCompatActivity() {
             if (tm != null) {
                 // Try to get signal level
                 try {
-                    // Try allCellInfo first (more reliable)
-                    var gotSignal = false
-                    try {
-                        val cellInfos = tm.allCellInfo
-                        for (info in cellInfos) {
-                            if (info is android.telephony.CellSignalStrengthLte) {
-                                cellStrength = info.level
-                                gotSignal = true
-                                break
-                            } else if (info is android.telephony.CellSignalStrengthNr) {
-                                cellStrength = info.level
-                                gotSignal = true
-                                break
-                            } else if (info is android.telephony.CellSignalStrengthWcdma) {
-                                cellStrength = info.level
-                                gotSignal = true
-                                break
-                            } else if (info is android.telephony.CellSignalStrengthGsm) {
-                                cellStrength = info.level
-                                gotSignal = true
-                                break
-                            }
-                        }
-                    } catch (e: Exception) {}
-                    if (!gotSignal) {
-                        val signal = tm.signalStrength
-                        if (signal != null && signal.level > 0) {
-                            cellStrength = signal.level
-                        } else {
-                            cellStrength = 3
-                        }
+                    val signal = tm.signalStrength
+                    if (signal != null) {
+                        val lvl = signal.level
+                        cellStrength = if (lvl > 0) lvl else 3
+                    } else {
+                        cellStrength = 3
                     }
                     cellSignal = "$cellStrength/4"
                 } catch (e: Exception) {
@@ -274,6 +249,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var cam1: android.hardware.Camera? = null
+
     private fun openCamera(index: Int) {
         closeCamera()
         try {
@@ -282,33 +259,30 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             cam1 = android.hardware.Camera.open(index)
-            val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup)
-            if (root != null) {
-                val preview = object : View(this) {
-                    override fun onDraw(canvas: Canvas) {
-                        try {
-                            cam1?.setPreviewTexture(android.graphics.SurfaceTexture())
-                        } catch (e: Exception) {}
-                    }
+            val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup) ?: return
+            val tv = TextureView(this)
+            tv.layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            root.addView(tv)
+            textureView = tv
+            tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                    try {
+                        cam1?.setPreviewTexture(st)
+                        cam1?.startPreview()
+                    } catch (e: Exception) { Log.e("DT", "CamPreview", e) }
                 }
-                // Use TextureView for camera1 preview
-                val tv = TextureView(this)
-                tv.layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                root.addView(tv)
-                textureView = tv
-                cam1?.setPreviewTexture(tv.surfaceTexture)
-                cam1?.startPreview()
+                override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { return true }
+                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
             }
         } catch (e: Exception) {
-            Log.e("DT", "Camera1", e)
-            try { android.hardware.Camera.releaseAllBackedUpCameras() } catch (e2: Exception) {}
+            Log.e("DT", "Camera", e)
+            try { cam1?.release(); cam1 = null } catch (e2: Exception) {}
         }
     }
-
-    private var cam1: android.hardware.Camera? = null
 
     fun closeCamera() {
         try { cam1?.release(); cam1 = null } catch (e: Exception) {}
