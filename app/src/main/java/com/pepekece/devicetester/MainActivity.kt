@@ -566,11 +566,11 @@ class MainActivity : AppCompatActivity() {
                         Pair("DRAW / TOUCH TEST", Color.parseColor("#58A6FF")),
                         Pair("SPEAKER (TOP + BOTTOM)", Color.parseColor("#4CAF50")),
                         Pair("WIFI / BT / MAC", Color.parseColor("#FF9800")),
-                        Pair("CELLULAR (DATA + SIGNAL)", Color.parseColor("#AB47BC")),
                         Pair("DISPLAY (FULLSCREEN)", Color.parseColor("#E040FB")),
                         Pair("BUTTONS TEST", Color.parseColor("#F44336")),
                         Pair("GPS TEST", Color.parseColor("#00BCD4")),
-                        Pair("CAMERA (LIVE)", Color.parseColor("#FF5722"))
+                        Pair("CAMERA (LIVE)", Color.parseColor("#FF5722")),
+                        Pair("CELLULAR (DATA + SIGNAL)", Color.parseColor("#AB47BC"))
                     )
                     for ((label, btnColor) in items) {
                         canvas.drawRoundRect(pad, y, w - pad, y + bh, 10f, 10f,
