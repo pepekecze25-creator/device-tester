@@ -72,6 +72,10 @@ class MainActivity : AppCompatActivity() {
     private var micActive = false
     private var micAudioRecord: android.media.AudioRecord? = null
     private var micThread: Thread? = null
+    private var brightnessActive = false
+    private var brightnessValue = 1f
+    private var brightnessDirection = -1
+    private var volumeLocked = false
     private var isMoving = false
     private var gpsAdvice = ""
 
@@ -82,6 +86,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         try {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -331,6 +336,7 @@ class MainActivity : AppCompatActivity() {
         if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             if (selectedTest != 0) {
                 if (selectedTest == 9) stopMic()
+                if (selectedTest == 10) { brightnessActive = false; try { val p = window.attributes; p.screenBrightness = 1f; window.attributes = p } catch (e: Exception) {} }
                 selectedTest = 0
                 drawPaths.clear()
                 showBackBtn = false
@@ -447,6 +453,57 @@ class MainActivity : AppCompatActivity() {
         micLevel = 0
     }
 
+
+    private fun startBrightness() {
+        if (brightnessActive) {
+            brightnessActive = false
+            // Reset to max
+            try {
+                val p = window.attributes
+                p.screenBrightness = 1f
+                window.attributes = p
+            } catch (e: Exception) {}
+            invalidateView()
+            return
+        }
+        brightnessActive = true
+        brightnessValue = 1f
+        brightnessDirection = -1
+        // Animate brightness
+        viewRef?.postDelayed(object : Runnable {
+            var count = 0
+            override fun run() {
+                if (!brightnessActive) return
+                brightnessValue += brightnessDirection * 0.02f
+                if (brightnessValue <= 0f) { brightnessValue = 0f; brightnessDirection = 1 }
+                if (brightnessValue >= 1f) { brightnessValue = 1f; brightnessDirection = -1 }
+                try {
+                    val p = window.attributes
+                    p.screenBrightness = brightnessValue
+                    window.attributes = p
+                } catch (e: Exception) {}
+                count++
+                if (count < 1000) viewRef?.postDelayed(this, 50)
+                else brightnessActive = false
+            }
+        }, 50)
+        invalidateView()
+    }
+
+    private fun lockVolume() {
+        volumeLocked = !volumeLocked
+        try {
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            if (volumeLocked) {
+                // Set to 70%
+                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                am.setStreamVolume((maxVol * 0.7f).toInt(), 0)
+                am.setStreamVolume((am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 0.7f).toInt(), 0)
+            }
+        } catch (e: Exception) { Log.e("DT", "Volume", e) }
+        invalidateView()
+    }
+
     inner class TestView(ctx: Context) : View(ctx) {
         init { isClickable = true }
 
@@ -483,7 +540,7 @@ class MainActivity : AppCompatActivity() {
 
             when (selectedTest) {
                 0 -> {
-                    val btns = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9)
+                    val btns = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
                     var y = h * 0.13f
                     val bh = h * 0.058f
                     for (i in btns) {
@@ -496,6 +553,8 @@ class MainActivity : AppCompatActivity() {
                             if (i == 7) openCamera(0)
                             if (i == 8) checkCellular()
                             if (i == 9) startMic()
+                            if (i == 10) startBrightness()
+                            if (i == 11) lockVolume()
                             invalidateView()
                             return true
                         }
@@ -547,6 +606,18 @@ class MainActivity : AppCompatActivity() {
                     if (e.action == MotionEvent.ACTION_DOWN && cameraNames.isNotEmpty()) {
                         selectedCam = (selectedCam + 1) % cameraNames.size
                         openCamera(selectedCam)
+                    }
+                    return true
+                }
+                10 -> {
+                    if (e.action == MotionEvent.ACTION_DOWN) {
+                        startBrightness()
+                    }
+                    return true
+                }
+                11 -> {
+                    if (e.action == MotionEvent.ACTION_DOWN) {
+                        lockVolume()
                     }
                     return true
                 }
@@ -627,7 +698,9 @@ class MainActivity : AppCompatActivity() {
                         Pair("GPS TEST", Color.parseColor("#00BCD4")),
                         Pair("CAMERA (LIVE)", Color.parseColor("#FF5722")),
                         Pair("CELLULAR (DATA + SIGNAL)", Color.parseColor("#AB47BC")),
-                        Pair("MICROPHONE TEST", Color.parseColor("#00E676"))
+                        Pair("MICROPHONE TEST", Color.parseColor("#00E676")),
+                        Pair("BRIGHTNESS TEST", Color.parseColor("#FFD700")),
+                        Pair("VOLUME LOCK (70%)", Color.parseColor("#7C4DFF"))
                     )
                     for ((label, btnColor) in items) {
                         canvas.drawRoundRect(pad, y, w - pad, y + bh, 10f, 10f,
@@ -813,6 +886,54 @@ class MainActivity : AppCompatActivity() {
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = statusColor; textSize = w * 0.035f
                             textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        })
+                    drawBackButton(canvas, w, h)
+                }
+                10 -> {
+                    canvas.drawText("BRIGHTNESS TEST", w / 2, h * 0.15f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.parseColor("#FFD700"); textSize = w * 0.042f
+                            textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        })
+                    val pct = (brightnessValue * 100).toInt()
+                    canvas.drawText("$pct%", w / 2, h * 0.4f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.parseColor("#FFD700"); textSize = w * 0.08f
+                            textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        })
+                    // Bar
+                    val barW = w * 0.6f
+                    val barH = h * 0.03f
+                    val barX = w * 0.2f
+                    val barY = h * 0.55f
+                    canvas.drawRoundRect(barX, barY, barX + barW, barY + barH, 6f, 6f,
+                        Paint().apply { color = Color.parseColor("#30363D") })
+                    val fillW = barW * brightnessValue
+                    if (fillW > 0) canvas.drawRoundRect(barX, barY, barX + fillW, barY + barH, 6f, 6f,
+                        Paint().apply { color = Color.parseColor("#FFD700") })
+                    canvas.drawText(if (brightnessActive) "CYCLING... TAP TO STOP" else "TAP TO START", w / 2, h * 0.7f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f
+                            textAlign = Paint.Align.CENTER
+                        })
+                    drawBackButton(canvas, w, h)
+                }
+                11 -> {
+                    canvas.drawText("VOLUME LOCK", w / 2, h * 0.15f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.parseColor("#7C4DFF"); textSize = w * 0.042f
+                            textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        })
+                    val statusColor = if (volumeLocked) Color.parseColor("#00E676") else Color.parseColor("#F44336")
+                    canvas.drawText(if (volumeLocked) "LOCKED AT 70%" else "NOT LOCKED", w / 2, h * 0.4f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = statusColor; textSize = w * 0.05f
+                            textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        })
+                    canvas.drawText("TAP TO TOGGLE", w / 2, h * 0.6f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f
+                            textAlign = Paint.Align.CENTER
                         })
                     drawBackButton(canvas, w, h)
                 }
