@@ -75,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private var brightnessActive = false
     private var brightnessValue = 1f
     private var brightnessDirection = -1
+    private var brightnessRunnable: Runnable? = null
     private var volumeLocked = false
     private var hasSpen = false
     private var spenPressure = 0f
@@ -377,8 +378,13 @@ class MainActivity : AppCompatActivity() {
         if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             if (selectedTest != 0) {
                 if (selectedTest == 9) stopMic()
+        brightnessActive = false
+        brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
+        brightnessRunnable = null
                 if (selectedTest == 10) {
                     brightnessActive = false
+                    brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
+                    brightnessRunnable = null
                     try {
                         val p2 = window.attributes
                         p2.screenBrightness = 1f
@@ -405,6 +411,9 @@ class MainActivity : AppCompatActivity() {
         try { toneGen?.stopTone(); toneGen?.release() } catch (e: Exception) {}
         toneGen = null
         stopMic()
+        brightnessActive = false
+        brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
+        brightnessRunnable = null
         closeCamera()
     }
 
@@ -446,6 +455,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun startMic() {
         stopMic()
+        brightnessActive = false
+        brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
+        brightnessRunnable = null
         micLevel = 0
         micActive = true
         invalidateView()
@@ -495,7 +507,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun stopMic() {
+    private fun stopMic()
+        brightnessActive = false
+        brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
+        brightnessRunnable = null {
         micActive = false
         try { micAudioRecord?.stop(); micAudioRecord?.release() } catch (e: Exception) {}
         micAudioRecord = null
@@ -518,8 +533,7 @@ class MainActivity : AppCompatActivity() {
         brightnessActive = true
         brightnessValue = 1f
         brightnessDirection = -1
-        // Animate brightness
-        viewRef?.postDelayed(object : Runnable {
+        val runnable = object : Runnable {
             var count = 0
             override fun run() {
                 if (!brightnessActive) return
@@ -535,7 +549,9 @@ class MainActivity : AppCompatActivity() {
                 if (count < 1000) viewRef?.postDelayed(this, 50)
                 else brightnessActive = false
             }
-        }, 50)
+        }
+        brightnessRunnable = runnable
+        viewRef?.postDelayed(runnable, 50)
         invalidateView()
     }
 
@@ -806,14 +822,7 @@ class MainActivity : AppCompatActivity() {
                         Pair("BRIGHTNESS TEST", Color.parseColor("#FFD700")),
                         Pair("DEVICE INFO + IMEI", Color.parseColor("#00BCD4"))
                     )
-                    if (hasSpen) {
-                        canvas.drawText("S PEN TEST (draw below)", w / 2, y,
-                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = Color.parseColor("#E040FB"); textSize = w * 0.03f
-                                textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
-                            })
-                        y += bh + h * 0.01f
-                    }
+
                     for ((label, btnColor) in items) {
                         canvas.drawRoundRect(pad, y, w - pad, y + bh, 10f, 10f,
                             Paint().apply { color = Color.parseColor("#161B22") })
