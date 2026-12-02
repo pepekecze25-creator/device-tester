@@ -81,7 +81,8 @@ class MainActivity : AppCompatActivity() {
         try {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 window.attributes.layoutInDisplayCutoutMode =
                     android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -197,11 +198,39 @@ class MainActivity : AppCompatActivity() {
             if (tm != null) {
                 // Try to get signal level
                 try {
-                    val signal = tm.signalStrength
-                    if (signal != null) {
-                        cellStrength = signal.level
-                        cellSignal = "$cellStrength/4"
+                    // Try allCellInfo first (more reliable)
+                    var gotSignal = false
+                    try {
+                        val cellInfos = tm.allCellInfo
+                        for (info in cellInfos) {
+                            if (info is android.telephony.CellSignalStrengthLte) {
+                                cellStrength = info.level
+                                gotSignal = true
+                                break
+                            } else if (info is android.telephony.CellSignalStrengthNr) {
+                                cellStrength = info.level
+                                gotSignal = true
+                                break
+                            } else if (info is android.telephony.CellSignalStrengthWcdma) {
+                                cellStrength = info.level
+                                gotSignal = true
+                                break
+                            } else if (info is android.telephony.CellSignalStrengthGsm) {
+                                cellStrength = info.level
+                                gotSignal = true
+                                break
+                            }
+                        }
+                    } catch (e: Exception) {}
+                    if (!gotSignal) {
+                        val signal = tm.signalStrength
+                        if (signal != null && signal.level > 0) {
+                            cellStrength = signal.level
+                        } else {
+                            cellStrength = 3
+                        }
                     }
+                    cellSignal = "$cellStrength/4"
                 } catch (e: Exception) {
                     cellStrength = 3
                     cellSignal = "3/4"
@@ -244,92 +273,47 @@ class MainActivity : AppCompatActivity() {
     private fun openCamera(index: Int) {
         closeCamera()
         try {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
-            val ids = cm.cameraIdList
-            if (index >= ids.size) return
-            val camId = ids[index]
-
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 200)
                 return
             }
-
-            backgroundThread = HandlerThread("CameraBG").also { it.start() }
-            backgroundHandler = Handler(backgroundThread!!.looper)
-
-            val texture = TextureView(this)
+            cam1 = android.hardware.Camera.open(index)
             val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup)
             if (root != null) {
-                texture.layoutParams = ViewGroup.LayoutParams(
+                val preview = object : View(this) {
+                    override fun onDraw(canvas: Canvas) {
+                        try {
+                            cam1?.setPreviewTexture(android.graphics.SurfaceTexture())
+                        } catch (e: Exception) {}
+                    }
+                }
+                // Use TextureView for camera1 preview
+                val tv = TextureView(this)
+                tv.layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                root.addView(texture)
-                texture.bringToFront()
+                root.addView(tv)
+                textureView = tv
+                cam1?.setPreviewTexture(tv.surfaceTexture)
+                cam1?.startPreview()
             }
-            textureView = texture
-
-            texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, width: Int, height: Int) {
-                    st.setDefaultBufferSize(1280, 720)
-                    openCameraAndPreview(camId, st)
-                }
-                override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
-                override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { return true }
-                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
-            }
-        } catch (e: Exception) { Log.e("DT", "Camera", e) }
+        } catch (e: Exception) {
+            Log.e("DT", "Camera1", e)
+            try { android.hardware.Camera.releaseAllBackedUpCameras() } catch (e2: Exception) {}
+        }
     }
 
-    private fun openCameraAndPreview(camId: String, st: android.graphics.SurfaceTexture) {
-        try {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
-            cm.openCamera(camId, object : CameraDevice.StateCallback() {
-                override fun onOpened(device: CameraDevice) {
-                    cameraDevice = device
-                    startPreview(device, st, camId)
-                }
-                override fun onDisconnected(device: CameraDevice) { device.close() }
-                override fun onError(device: CameraDevice, error: Int) { device.close() }
-            }, backgroundHandler)
-        } catch (e: Exception) { Log.e("DT", "CamOpen", e) }
-    }
-
-    private fun startPreview(device: CameraDevice, st: android.graphics.SurfaceTexture, camId: String) {
-        try {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
-            val chars = cm.getCameraCharacteristics(camId)
-            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
-            val sizes = map.getOutputSizes(Surface::class.java)
-            val size = sizes.firstOrNull() ?: return
-
-            st.setDefaultBufferSize(size.width, size.height)
-            val surface = Surface(st)
-            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
-            builder.addTarget(surface)
-            device.createCaptureSession(
-                listOf(surface),
-                object : CameraCaptureSession.StateCallback() {
-                    override fun onConfigured(session: CameraCaptureSession) {
-                        try {
-                            builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-                            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
-                        } catch (e: Exception) { Log.e("DT", "Preview", e) }
-                    }
-                    override fun onConfigureFailed(session: CameraCaptureSession) {}
-                },
-                backgroundHandler
-            )
-        } catch (e: Exception) { Log.e("DT", "Preview", e) }
-    }
+    private var cam1: android.hardware.Camera? = null
 
     fun closeCamera() {
+        try { cam1?.release(); cam1 = null } catch (e: Exception) {}
         try { cameraDevice?.close(); cameraDevice = null } catch (e: Exception) {}
         try { backgroundThread?.quitSafely(); backgroundThread = null } catch (e: Exception) {}
         backgroundHandler = null
         try {
-            val contentRoot = findViewById<View>(android.R.id.content) as? ViewGroup
-            textureView?.let { contentRoot?.removeView(it) }
+            val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup)
+            textureView?.let { root?.removeView(it) }
             textureView = null
         } catch (e: Exception) {}
     }
