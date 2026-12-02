@@ -78,8 +78,7 @@ class MainActivity : AppCompatActivity() {
     private var volumeLocked = false
     private var hasSpen = false
     private var spenPressure = 0f
-    private var factoryConfirm1 = false
-    private var factoryConfirm2 = false
+        private var factoryResetCount = 0
     private var infoCpu = "--"
     private var infoRam = "--"
     private var infoStorage = "--"
@@ -570,25 +569,19 @@ class MainActivity : AppCompatActivity() {
                 val dy2 = e.y - frY
                 val frDist = kotlin.math.sqrt(dx2 * dx2 + dy2 * dy2)
                 if (frDist < frR) {
-                    factoryConfirm2++
-                    if (factoryConfirm2 >= 5) {
+                    factoryResetCount++
+                    if (factoryResetCount >= 5) {
                         // 5 clicks confirmed - trigger factory reset
                         try {
-                            val intent = android.content.Intent(android.provider.Settings.ACTION_FACTORY_RESET)
+                            val intent = android.content.Intent("android.settings.FACTORY_RESET")
                             intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                             startActivity(intent)
-                        } catch (e2: Exception) {
-                            try {
-                                val intent2 = android.content.Intent("android.settings.FACTORY_RESET")
-                                intent2.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                startActivity(intent2)
-                            } catch (e3: Exception) {}
-                        }
+                        } catch (e2: Exception) {}
                         finish()
                     } else {
                         // Reset counter after 2 seconds of no more taps
                         viewRef?.postDelayed({
-                            factoryConfirm2 = 0
+                            factoryResetCount = 0
                             invalidateView()
                         }, 2000)
                         invalidateView()
@@ -777,13 +770,13 @@ class MainActivity : AppCompatActivity() {
             val frY2 = h - 30f
             val frR2 = w * 0.025f
             canvas.drawCircle(frX2, frY2, frR2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (factoryConfirm2 > 0) Color.parseColor("#F44336") else Color.parseColor("#30363D")
+                color = if (factoryResetCount > 0) Color.parseColor("#F44336") else Color.parseColor("#30363D")
             })
-            canvas.drawText(if (factoryConfirm2 > 0) "$factoryConfirm2" else "R", frX2, frY2 + frR2 * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (factoryConfirm2 > 0) Color.WHITE else Color.parseColor("#8B949E")
+            canvas.drawText(if (factoryResetCount > 0) "$factoryResetCount" else "R", frX2, frY2 + frR2 * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (factoryResetCount > 0) Color.WHITE else Color.parseColor("#8B949E")
                 textSize = frR2; textAlign = Paint.Align.CENTER
             })
-            if (factoryConfirm2) canvas.drawText("SURE? TAP R AGAIN!", w / 2, h - 80f,
+            if (factoryResetCount) canvas.drawText("SURE? TAP R AGAIN!", w / 2, h - 80f,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.parseColor("#F44336"); textSize = w * 0.03f
                     textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
