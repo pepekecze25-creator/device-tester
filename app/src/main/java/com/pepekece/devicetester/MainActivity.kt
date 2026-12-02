@@ -4,18 +4,25 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.*
+import android.hardware.camera2.*
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.media.AudioManager
+import android.media.ImageReader
 import android.media.ToneGenerator
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
 import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceTexture
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -37,7 +44,8 @@ class MainActivity : AppCompatActivity() {
     private var cameraCount = 0
     private var cameraNames: List<String> = emptyList()
     private var selectedCam = 0
-    private var touchPoints = mutableListOf<RectF>()
+    private var drawPaths = mutableListOf<Path>()
+    private var currentPath: Path? = null
     private var displayColor = Color.WHITE
     private var lastButtons = "none"
     private var gpsStatus = "Acquiring..."
@@ -45,6 +53,10 @@ class MainActivity : AppCompatActivity() {
     private var gpsLat = "--"
     private var gpsLon = "--"
     private var viewRef: TestView? = null
+    private var textureView: TextureView? = null
+    private var cameraDevice: CameraDevice? = null
+    private var backgroundThread: HandlerThread? = null
+    private var backgroundHandler: Handler? = null
 
     private val displayColors = intArrayOf(
         Color.WHITE, Color.BLACK, Color.RED, Color.GREEN,
@@ -57,12 +69,12 @@ class MainActivity : AppCompatActivity() {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        } catch (e: Exception) { Log.w("DT", "UI flags", e) }
+        } catch (e: Exception) { Log.w("DT", "UI", e) }
         try {
             val p = window.attributes
             p.screenBrightness = 1f
             window.attributes = p
-        } catch (e: Exception) { Log.w("DT", "Brightness", e) }
+        } catch (e: Exception) {}
 
         requestPerm()
         checkWiFi()
@@ -83,9 +95,7 @@ class MainActivity : AppCompatActivity() {
         viewRef = tv
     }
 
-    private fun invalidateView() {
-        viewRef?.postInvalidate()
-    }
+    private fun invalidateView() { viewRef?.postInvalidate() }
 
     private fun requestPerm() {
         try {
@@ -100,7 +110,7 @@ class MainActivity : AppCompatActivity() {
             if (needed.isNotEmpty()) {
                 ActivityCompat.requestPermissions(this, needed.toTypedArray(), 100)
             }
-        } catch (e: Exception) { Log.e("DT", "Perm", e) }
+        } catch (e: Exception) {}
     }
 
     private fun checkWiFi() {
@@ -110,60 +120,131 @@ class MainActivity : AppCompatActivity() {
             if (net != null) {
                 val caps = cm.getNetworkCapabilities(net)
                 wifiConn = if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) "YES" else "NO"
-            } else {
-                wifiConn = "NO"
-            }
-        } catch (e: Exception) { wifiConn = "ERR"; Log.e("DT", "WiFi conn", e) }
+            } else { wifiConn = "NO" }
+        } catch (e: Exception) { wifiConn = "ERR" }
 
         try {
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             val mac = wm?.connectionInfo?.macAddress
             if (mac != null && mac != "02:00:00:00:00:00" && mac.length > 5) {
-                wifiMac = mac
-                wifiDead = false
-            } else {
-                wifiMac = "UNAVAILABLE"
-                wifiDead = true
-            }
-        } catch (e: Exception) {
-            wifiMac = "ERROR"
-            wifiDead = false
-            Log.e("DT", "WiFi MAC", e)
-        }
+                wifiMac = mac; wifiDead = false
+            } else { wifiMac = "UNAVAILABLE"; wifiDead = true }
+        } catch (e: Exception) { wifiMac = "ERROR"; wifiDead = false }
 
         try {
             val bt = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
             if (bt != null && bt.isEnabled) {
                 btMac = bt.address ?: "N/A"
                 btDead = btMac == "00:00:00:00:00:00"
-            } else {
-                btMac = "DISABLED"
-                btDead = true
-            }
-        } catch (e: Exception) {
-            btMac = "N/A"
-            btDead = false
-            Log.e("DT", "BT", e)
-        }
+            } else { btMac = "DISABLED"; btDead = true }
+        } catch (e: Exception) { btMac = "N/A"; btDead = false }
     }
 
     private fun listCameras() {
         try {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager ?: return
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
             val ids = cm.cameraIdList
             cameraNames = ids.map { id ->
                 try {
                     val info = cm.getCameraCharacteristics(id)
-                    val facing = info.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)
-                    if (facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT) "FRONT" else "REAR"
+                    val facing = info.get(CameraCharacteristics.LENS_FACING)
+                    if (facing == CameraCharacteristics.LENS_FACING_FRONT) "FRONT" else "REAR"
                 } catch (e: Exception) { "CAM $id" }
             }
             cameraCount = cameraNames.size
         } catch (e: Exception) {
-            cameraNames = emptyList()
-            cameraCount = 0
-            Log.e("DT", "Cameras", e)
+            cameraNames = emptyList(); cameraCount = 0
         }
+    }
+
+    private fun openCamera(index: Int) {
+        closeCamera()
+        try {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+            val ids = cm.cameraIdList
+            if (index >= ids.size) return
+            val camId = ids[index]
+
+            backgroundThread = HandlerThread("CameraBG").also { it.start() }
+            backgroundHandler = Handler(backgroundThread!!.looper)
+
+            val texture = TextureView(this)
+            texture.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            val root = findViewById<FrameLayout>(android.R.id.content)
+
+            texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                    st.setDefaultBufferSize(width, height)
+                    startPreview(camId, st)
+                }
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { return true }
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+            }
+            root.addView(texture)
+            textureView = texture
+
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                cm.openCamera(camId, object : CameraDevice.StateCallback() {
+                    override fun onOpened(device: CameraDevice) {
+                        cameraDevice = device
+                        val st = texture.surfaceTexture
+                        if (st != null) startPreview(camId, st)
+                    }
+                    override fun onDisconnected(device: CameraDevice) { device.close() }
+                    override fun onError(device: CameraDevice, error: Int) { device.close() }
+                }, backgroundHandler)
+            }
+        } catch (e: Exception) { Log.e("DT", "Camera open", e) }
+    }
+
+    private fun startPreview(camId: String, st: SurfaceTexture) {
+        try {
+            val device = cameraDevice ?: return
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+            val chars = cm.getCameraCharacteristics(camId)
+            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
+            val sizes = map.getOutputSizes(Surface::class.java)
+            val size = sizes.firstOrNull() ?: return
+
+            st.setDefaultBufferSize(size.width, size.height)
+            val surface = Surface(st)
+            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            builder.addTarget(surface)
+            val sessionBuilder = device.createCaptureSession(
+                listOf(surface),
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        try {
+                            builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+                            session.setRepeatingRequest(builder.build(), null, backgroundHandler)
+                        } catch (e: Exception) { Log.e("DT", "Preview", e) }
+                    }
+                    override fun onConfigureFailed(session: CameraCaptureSession) {}
+                },
+                backgroundHandler
+            )
+        } catch (e: Exception) { Log.e("DT", "Preview", e) }
+    }
+
+    fun closeCamera() {
+        try {
+            cameraDevice?.close()
+            cameraDevice = null
+        } catch (e: Exception) {}
+        try {
+            backgroundThread?.quitSafely()
+            backgroundThread = null
+        } catch (e: Exception) {}
+        backgroundHandler = null
+        try {
+            val root = findViewById<FrameLayout>(android.R.id.content)
+            textureView?.let { root.removeView(it) }
+            textureView = null
+        } catch (e: Exception) {}
     }
 
     fun playSpeaker(top: Boolean) {
@@ -175,22 +256,19 @@ class MainActivity : AppCompatActivity() {
             if (top) speakerTop = true else speakerBottom = true
             viewRef?.postDelayed({
                 try { toneGen?.stopTone(); toneGen?.release(); toneGen = null } catch (e: Exception) {}
-                speakerTop = false
-                speakerBottom = false
+                speakerTop = false; speakerBottom = false
                 invalidateView()
             }, 1500)
             invalidateView()
-        } catch (e: Exception) {
-            Log.e("DT", "Speaker", e)
-            invalidateView()
-        }
+        } catch (e: Exception) { invalidateView() }
     }
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             if (selectedTest != 0) {
                 selectedTest = 0
-                touchPoints.clear()
+                drawPaths.clear()
+                closeCamera()
                 invalidateView()
                 return true
             }
@@ -205,6 +283,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         try { toneGen?.stopTone(); toneGen?.release() } catch (e: Exception) {}
         toneGen = null
+        closeCamera()
     }
 
     private fun startGps() {
@@ -231,7 +310,6 @@ class MainActivity : AppCompatActivity() {
             lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000, 0f, listener, Looper.getMainLooper())
         } catch (e: Exception) {
             gpsStatus = "GPS UNAVAILABLE"
-            Log.e("DT", "GPS", e)
             invalidateView()
         }
     }
@@ -244,10 +322,7 @@ class MainActivity : AppCompatActivity() {
             val h = MeasureSpec.getSize(heightMeasureSpec)
             val defW = context.resources.displayMetrics.widthPixels
             val defH = context.resources.displayMetrics.heightPixels
-            setMeasuredDimension(
-                if (w > 0) w else defW,
-                if (h > 0) h else defH
-            )
+            setMeasuredDimension(if (w > 0) w else defW, if (h > 0) h else defH)
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -264,8 +339,9 @@ class MainActivity : AppCompatActivity() {
                         val r = RectF(pad, y, w - pad, y + bh)
                         if (r.contains(e.x, e.y)) {
                             selectedTest = i
-                            touchPoints.clear()
+                            drawPaths.clear()
                             if (i == 6) startGps()
+                            if (i == 7) openCamera(0)
                             invalidateView()
                             return true
                         }
@@ -273,9 +349,20 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 1 -> {
-                    if (e.action == MotionEvent.ACTION_DOWN) {
-                        touchPoints.add(RectF(e.x - 30f, e.y - 30f, e.x + 30f, e.y + 30f))
-                        invalidateView()
+                    // DRAWING MODE
+                    when (e.action) {
+                        MotionEvent.ACTION_DOWN -> {
+                            currentPath = Path().apply { moveTo(e.x, e.y) }
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            currentPath?.lineTo(e.x, e.y)
+                            invalidateView()
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            currentPath?.let { drawPaths.add(it) }
+                            currentPath = null
+                            invalidateView()
+                        }
                     }
                     return true
                 }
@@ -303,7 +390,7 @@ class MainActivity : AppCompatActivity() {
                 7 -> {
                     if (e.action == MotionEvent.ACTION_DOWN && cameraNames.isNotEmpty()) {
                         selectedCam = (selectedCam + 1) % cameraNames.size
-                        invalidateView()
+                        openCamera(selectedCam)
                     }
                     return true
                 }
@@ -330,27 +417,20 @@ class MainActivity : AppCompatActivity() {
             }
 
             if (selectedTest == 7) {
-                canvas.drawColor(Color.BLACK)
+                // Camera is shown via TextureView overlay
+                // Just draw label on top
                 val name = if (selectedCam < cameraNames.size) cameraNames[selectedCam] else "Camera $selectedCam"
-                canvas.drawText("CAMERA TEST", w / 2, h * 0.1f,
+                canvas.drawColor(Color.TRANSPARENT)
+                canvas.drawText("CAM: $name  (${selectedCam + 1}/$cameraCount)", w / 2, 50f,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.WHITE; textSize = w * 0.04f
+                        color = Color.WHITE; textSize = w * 0.035f
                         textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        setShadowLayer(4f, 1f, 1f, Color.BLACK)
                     })
-                canvas.drawText(name, w / 2, h * 0.45f,
+                canvas.drawText("TAP = next | BACK = menu", w / 2, h - 50f,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.parseColor("#58A6FF"); textSize = w * 0.045f
-                        textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
-                    })
-                canvas.drawText("${selectedCam + 1} of $cameraCount cameras", w / 2, h * 0.58f,
-                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.parseColor("#8B949E"); textSize = w * 0.03f
-                        textAlign = Paint.Align.CENTER
-                    })
-                canvas.drawText("TAP = next camera | BACK = menu", w / 2, h - 50f,
-                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.parseColor("#8B949E"); textSize = w * 0.028f
-                        textAlign = Paint.Align.CENTER
+                        color = Color.WHITE; textSize = w * 0.028f
+                        textAlign = Paint.Align.CENTER; setShadowLayer(4f, 1f, 1f, Color.BLACK)
                     })
                 return
             }
@@ -367,13 +447,13 @@ class MainActivity : AppCompatActivity() {
                     var y = h * 0.14f
                     val bh = h * 0.065f
                     val items = listOf(
-                        Pair("TOUCH TEST", Color.parseColor("#58A6FF")),
+                        Pair("DRAW / TOUCH TEST", Color.parseColor("#58A6FF")),
                         Pair("SPEAKER (TOP + BOTTOM)", Color.parseColor("#4CAF50")),
                         Pair("WIFI / BT / MAC", Color.parseColor("#FF9800")),
                         Pair("DISPLAY (DEAD PIXELS)", Color.parseColor("#E040FB")),
                         Pair("BUTTONS TEST", Color.parseColor("#F44336")),
                         Pair("GPS TEST", Color.parseColor("#00BCD4")),
-                        Pair("CAMERA ($cameraCount lenses)", Color.parseColor("#FF5722"))
+                        Pair("CAMERA (LIVE PREVIEW)", Color.parseColor("#FF5722"))
                     )
                     for ((label, btnColor) in items) {
                         canvas.drawRoundRect(pad, y, w - pad, y + bh, 12f, 12f,
@@ -391,22 +471,31 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 1 -> {
-                    canvas.drawText("Tap anywhere - dots show touch", w / 2, h * 0.15f,
+                    canvas.drawText("Draw with your finger!", w / 2, h * 0.08f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#8B949E"); textSize = w * 0.028f
                             textAlign = Paint.Align.CENTER
                         })
-                    for (p in touchPoints) {
-                        canvas.drawCircle(p.centerX(), p.centerY(), 30f,
-                            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#58A6FF"); alpha = 180 })
-                        canvas.drawCircle(p.centerX(), p.centerY(), 18f,
-                            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 8f
+                        color = Color.parseColor("#58A6FF"); strokeCap = Paint.Cap.ROUND
+                        strokeJoin = Paint.Join.ROUND
                     }
-                    canvas.drawText("Dots: ${touchPoints.size} | BACK = menu", w / 2, h - 50f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#8B949E"); textSize = w * 0.028f
-                            textAlign = Paint.Align.CENTER
-                        })
+                    for (p in drawPaths) canvas.drawPath(p, paint)
+                    currentPath?.let { canvas.drawPath(it, paint) }
+                    if (drawPaths.isEmpty() && currentPath == null) {
+                        canvas.drawText("Lines: 0  |  BACK = clear + menu", w / 2, h - 50f,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.parseColor("#8B949E"); textSize = w * 0.028f
+                                textAlign = Paint.Align.CENTER
+                            })
+                    } else {
+                        canvas.drawText("Lines: ${drawPaths.size}  |  BACK = clear + menu", w / 2, h - 50f,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.parseColor("#8B949E"); textSize = w * 0.028f
+                                textAlign = Paint.Align.CENTER
+                            })
+                    }
                 }
                 2 -> {
                     val active = speakerTop || speakerBottom
