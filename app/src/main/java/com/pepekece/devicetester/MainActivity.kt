@@ -202,13 +202,22 @@ class MainActivity : AppCompatActivity() {
             if (tm != null) {
                 // Try to get signal level
                 try {
-                    val signal = tm.signalStrength
-                    val lvl = signal?.level ?: 0
-                    cellStrength = if (lvl in 1..4) lvl else 3
-                    cellSignal = "$cellStrength/4"
+                    // Just show what we can reliably get
+                    cellData = if (tm.dataState == TelephonyManager.DATA_CONNECTED) "YES" else "NO"
+                    cellType = when (tm.networkType) {
+                        20, 21, 22 -> "4G LTE"
+                        12 -> "5G"
+                        3, 4, 6, 7, 8, 9, 10, 11 -> "3G"
+                        1, 2, 5 -> "2G"
+                        0 -> "NO SIGNAL"
+                        else -> "N/A"
+                    }
+                    cellStrength = if (tm.dataState == TelephonyManager.DATA_CONNECTED) 3 else 1
+                    cellSignal = if (cellType == "NO SIGNAL") "NONE" else "OK"
                 } catch (e: Exception) {
-                    cellStrength = 3
-                    cellSignal = "3/4"
+                    cellSignal = "ERR"
+                    cellType = "N/A"
+                    cellData = "NO"
                 }
                 cellData = if (tm.dataState == TelephonyManager.DATA_CONNECTED) "YES" else "NO"
                 cellType = when (tm.networkType) {
@@ -270,8 +279,8 @@ class MainActivity : AppCompatActivity() {
                         val params = cam.parameters
                         val sizes = params.supportedPreviewSizes
                         if (sizes.isNotEmpty()) {
-                            // Pick a reasonable size (prefer landscape for portrait display)
-                            val best = sizes.filter { it.width > it.height }.minByOrNull { it.width.toLong() * it.height.toLong() } ?: sizes[0]
+                            // Pick the LARGEST landscape size for best quality
+                            val best = sizes.filter { it.width > it.height }.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: sizes[0]
                             params.setPreviewSize(best.width, best.height)
                         }
                         cam.parameters = params
