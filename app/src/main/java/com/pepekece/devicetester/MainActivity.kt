@@ -68,6 +68,10 @@ class MainActivity : AppCompatActivity() {
     private var backgroundThread: HandlerThread? = null
     private var backgroundHandler: Handler? = null
     private var lastTapTime = 0L
+    private var micLevel = 0
+    private var micActive = false
+    private var micAudioRecord: android.media.AudioRecord? = null
+    private var micThread: Thread? = null
     private var isMoving = false
     private var gpsAdvice = ""
 
@@ -337,6 +341,7 @@ class MainActivity : AppCompatActivity() {
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             if (selectedTest != 0) {
+                if (selectedTest == 9) stopMic()
                 selectedTest = 0
                 drawPaths.clear()
                 showBackBtn = false
@@ -355,6 +360,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         try { toneGen?.stopTone(); toneGen?.release() } catch (e: Exception) {}
         toneGen = null
+        stopMic()
         closeCamera()
     }
 
@@ -393,6 +399,65 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+
+    private fun startMic() {
+        stopMic()
+        micLevel = 0
+        micActive = true
+        invalidateView()
+        try {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 300)
+                return
+            }
+            val minBuf = android.media.AudioRecord.getMinBufferSize(44100, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
+            micAudioRecord = android.media.AudioRecord(
+                android.media.MediaRecorder.AudioSource.MIC,
+                44100,
+                android.media.AudioFormat.CHANNEL_IN_MONO,
+                android.media.AudioFormat.ENCODING_PCM_16BIT,
+                minBuf
+            )
+            micAudioRecord?.startRecording()
+            micThread = Thread {
+                val buf = ShortArray(minBuf / 2)
+                while (micActive) {
+                    val read = micAudioRecord?.read(buf, 0, buf.size) ?: 0
+                    if (read > 0) {
+                        var maxVal = 0
+                        for (i in 0 until read) {
+                            val v = Math.abs(buf[i].toInt())
+                            if (v > maxVal) maxVal = v
+                        }
+                        micLevel = (maxVal.toFloat() / 32768f * 4).toInt().coerceIn(0, 4)
+                    }
+                }
+            }
+            micThread?.start()
+            // Refresh display every 200ms
+            viewRef?.postDelayed(object : Runnable {
+                var count = 0
+                override fun run() {
+                    if (micActive && count < 50) {
+                        count++
+                        invalidateView()
+                        viewRef?.postDelayed(this, 200)
+                    }
+                }
+            }, 200)
+        } catch (e: Exception) {
+            Log.e("DT", "Mic", e)
+            micActive = false
+        }
+    }
+
+    private fun stopMic() {
+        micActive = false
+        try { micAudioRecord?.stop(); micAudioRecord?.release() } catch (e: Exception) {}
+        micAudioRecord = null
+        micLevel = 0
+    }
+
     inner class TestView(ctx: Context) : View(ctx) {
         init { isClickable = true }
 
@@ -429,7 +494,7 @@ class MainActivity : AppCompatActivity() {
 
             when (selectedTest) {
                 0 -> {
-                    val btns = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+                    val btns = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9)
                     var y = h * 0.13f
                     val bh = h * 0.058f
                     for (i in btns) {
@@ -441,6 +506,7 @@ class MainActivity : AppCompatActivity() {
                             if (i == 6) startGps()
                             if (i == 7) openCamera(0)
                             if (i == 8) checkCellular()
+                            if (i == 9) startMic()
                             invalidateView()
                             return true
                         }
@@ -571,7 +637,8 @@ class MainActivity : AppCompatActivity() {
                         Pair("BUTTONS TEST", Color.parseColor("#F44336")),
                         Pair("GPS TEST", Color.parseColor("#00BCD4")),
                         Pair("CAMERA (LIVE)", Color.parseColor("#FF5722")),
-                        Pair("CELLULAR (DATA + SIGNAL)", Color.parseColor("#AB47BC"))
+                        Pair("CELLULAR (DATA + SIGNAL)", Color.parseColor("#AB47BC")),
+                        Pair("MICROPHONE TEST", Color.parseColor("#00E676"))
                     )
                     for ((label, btnColor) in items) {
                         canvas.drawRoundRect(pad, y, w - pad, y + bh, 10f, 10f,
@@ -712,6 +779,50 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawText(lastButtons, w / 2, h * 0.5f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#58A6FF"); textSize = w * 0.038f
+                            textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        })
+                    drawBackButton(canvas, w, h)
+                }
+                9 -> {
+                    canvas.drawText("MICROPHONE TEST", w / 2, h * 0.15f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.parseColor("#00E676"); textSize = w * 0.042f
+                            textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        })
+                    canvas.drawText("Speak into the mic!", w / 2, h * 0.3f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.parseColor("#C9D1D9"); textSize = w * 0.032f
+                            textAlign = Paint.Align.CENTER
+                        })
+                    // Level bar
+                    val barMaxW = w * 0.6f
+                    val barH = h * 0.04f
+                    val barX = w * 0.2f
+                    val barY = h * 0.45f
+                    canvas.drawRoundRect(barX, barY, barX + barMaxW, barY + barH, 8f, 8f,
+                        Paint().apply { color = Color.parseColor("#30363D") })
+                    val fillW = barMaxW * (micLevel.toFloat() / 4f)
+                    if (fillW > 0) {
+                        val fillColor = if (micLevel >= 3) Color.parseColor("#00E676")
+                            else if (micLevel >= 1) Color.parseColor("#FF9800")
+                            else Color.parseColor("#F44336")
+                        canvas.drawRoundRect(barX, barY, barX + fillW, barY + barH, 8f, 8f,
+                            Paint().apply { color = fillColor })
+                    }
+                    val statusText = when {
+                        micLevel >= 3 -> "STRONG - MIC WORKS!"
+                        micLevel >= 1 -> "DETECTED - SPEAK LOUDER"
+                        micActive -> "WAITING... SPEAK NOW"
+                        else -> "NOT ACTIVE"
+                    }
+                    val statusColor = when {
+                        micLevel >= 3 -> Color.parseColor("#00E676")
+                        micLevel >= 1 -> Color.parseColor("#FF9800")
+                        else -> Color.parseColor("#F44336")
+                    }
+                    canvas.drawText(statusText, w / 2, h * 0.6f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = statusColor; textSize = w * 0.035f
                             textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         })
                     drawBackButton(canvas, w, h)
