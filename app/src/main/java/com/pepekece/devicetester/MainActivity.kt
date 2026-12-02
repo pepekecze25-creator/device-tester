@@ -149,8 +149,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun listCameras() {
         try {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
-            val ids = cm?.cameraIdList ?: intArrayOf()
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager ?: return
+            val ids = cm.cameraIdList
             cameraNames = ids.map { id ->
                 try {
                     val info = cm.getCameraCharacteristics(id)
@@ -242,9 +242,11 @@ class MainActivity : AppCompatActivity() {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val w = MeasureSpec.getSize(widthMeasureSpec)
             val h = MeasureSpec.getSize(heightMeasureSpec)
+            val defW = context.resources.displayMetrics.widthPixels
+            val defH = context.resources.displayMetrics.heightPixels
             setMeasuredDimension(
-                if (w > 0) w else ctx.resources.displayMetrics.widthPixels,
-                if (h > 0) h else ctx.resources.displayMetrics.heightPixels
+                if (w > 0) w else defW,
+                if (h > 0) h else defH
             )
         }
 
@@ -315,7 +317,6 @@ class MainActivity : AppCompatActivity() {
             val h = if (height > 0) height.toFloat() else 1f
             val pad = w * 0.05f
 
-            // Display color test - full screen solid
             if (selectedTest == 4) {
                 canvas.drawColor(displayColor)
                 val txtColor = if (displayColor in intArrayOf(Color.WHITE, Color.YELLOW, Color.CYAN))
@@ -328,7 +329,6 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            // Camera test screen
             if (selectedTest == 7) {
                 canvas.drawColor(Color.BLACK)
                 val name = if (selectedCam < cameraNames.size) cameraNames[selectedCam] else "Camera $selectedCam"
@@ -355,7 +355,6 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            // Default dark background + title
             canvas.drawColor(Color.parseColor("#0D1117"))
             canvas.drawText("DEVICE TESTER", w / 2, h * 0.055f,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
