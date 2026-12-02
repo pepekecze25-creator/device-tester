@@ -375,16 +375,16 @@ class MainActivity : AppCompatActivity() {
                         Pair("GPS TEST", Color.parseColor("#00BCD4")),
                         Pair("CAMERA ($cameraCount lenses)", Color.parseColor("#FF5722"))
                     )
-                    for ((label, color) in items) {
+                    for ((label, btnColor) in items) {
                         canvas.drawRoundRect(pad, y, w - pad, y + bh, 12f, 12f,
                             Paint().apply { color = Color.parseColor("#161B22") })
                         canvas.drawRoundRect(pad, y, w - pad, y + bh, 12f, 12f,
                             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                style = Paint.Style.STROKE; strokeWidth = 2f; color = color
+                                style = Paint.Style.STROKE; strokeWidth = 2f; color = btnColor
                             })
                         canvas.drawText(label, w / 2, y + bh * 0.65f,
                             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = color; textSize = w * 0.033f
+                                color = btnColor; textSize = w * 0.033f
                                 textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                             })
                         y += bh + h * 0.012f
