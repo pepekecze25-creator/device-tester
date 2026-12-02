@@ -153,11 +153,11 @@ class MainActivity : AppCompatActivity() {
             val am2 = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
             if (am2 != null) {
                 am2.getMemoryInfo(memInfo)
-                infoRam = "${(memInfo.totalMem / 1073741824)}GB"
+                infoRam = "${"%.1f".format(memInfo.totalMem.toDouble() / 1073741824)}GB"
             }
         } catch (e: Exception) { infoRam = "Unknown" }
         try {
-            val stat = android.os.StatFs(android.os.Environment.getRootDirectory().path)
+            val stat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
             infoStorage = "${(stat.totalBytes / 1073741824)}GB"
         } catch (e: Exception) { infoStorage = "Unknown" }
         try {
