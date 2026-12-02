@@ -14,9 +14,11 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.os.Looper
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
-import android.widget.ScrollView
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -32,41 +34,52 @@ class MainActivity : AppCompatActivity() {
     private var btMac = "--"
     private var btDead = false
     private var wifiConn = "NO"
+    private var cameraCount = 0
     private var cameraNames: List<String> = emptyList()
     private var selectedCam = 0
     private var touchPoints = mutableListOf<RectF>()
     private var displayColor = Color.WHITE
-    private var lastButtons = "--"
+    private var lastButtons = "none"
     private var gpsStatus = "Acquiring..."
     private var gpsAccuracy = "--"
     private var gpsLat = "--"
     private var gpsLon = "--"
-    private var viewRef: View? = null
+    private var viewRef: TestView? = null
 
-    private val displayColors = listOf(
+    private val displayColors = intArrayOf(
         Color.WHITE, Color.BLACK, Color.RED, Color.GREEN,
         Color.BLUE, Color.YELLOW, Color.CYAN, Color.MAGENTA
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        try {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        } catch (e: Exception) { Log.w("DT", "UI flags", e) }
         try {
             val p = window.attributes
             p.screenBrightness = 1f
             window.attributes = p
-        } catch (e: Exception) {}
+        } catch (e: Exception) { Log.w("DT", "Brightness", e) }
 
         requestPerm()
         checkWiFi()
         listCameras()
 
-        val sv = ScrollView(this)
         val tv = TestView(this)
-        sv.addView(tv)
-        setContentView(sv)
+        val fl = FrameLayout(this)
+        fl.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        tv.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        fl.addView(tv)
+        setContentView(fl)
         viewRef = tv
     }
 
@@ -75,33 +88,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestPerm() {
-        val perms = arrayOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.CAMERA,
-            Manifest.permission.RECORD_AUDIO
-        )
-        val needed = perms.filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (needed.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, needed.toTypedArray(), 100)
-        }
+        try {
+            val perms = arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.CAMERA,
+                Manifest.permission.RECORD_AUDIO
+            )
+            val needed = perms.filter {
+                ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+            }
+            if (needed.isNotEmpty()) {
+                ActivityCompat.requestPermissions(this, needed.toTypedArray(), 100)
+            }
+        } catch (e: Exception) { Log.e("DT", "Perm", e) }
     }
 
     private fun checkWiFi() {
         try {
-            val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-            val net = cm.activeNetwork
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val net = cm?.activeNetwork
             if (net != null) {
                 val caps = cm.getNetworkCapabilities(net)
                 wifiConn = if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) "YES" else "NO"
+            } else {
+                wifiConn = "NO"
             }
-        } catch (e: Exception) { wifiConn = "ERR" }
+        } catch (e: Exception) { wifiConn = "ERR"; Log.e("DT", "WiFi conn", e) }
 
         try {
-            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val mac = wm.connectionInfo.macAddress
-            if (mac != null && mac != "02:00:00:00:00:00") {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val mac = wm?.connectionInfo?.macAddress
+            if (mac != null && mac != "02:00:00:00:00:00" && mac.length > 5) {
                 wifiMac = mac
                 wifiDead = false
             } else {
@@ -111,12 +128,13 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             wifiMac = "ERROR"
             wifiDead = false
+            Log.e("DT", "WiFi MAC", e)
         }
 
         try {
             val bt = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
             if (bt != null && bt.isEnabled) {
-                btMac = bt.address
+                btMac = bt.address ?: "N/A"
                 btDead = btMac == "00:00:00:00:00:00"
             } else {
                 btMac = "DISABLED"
@@ -125,45 +143,45 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             btMac = "N/A"
             btDead = false
+            Log.e("DT", "BT", e)
         }
     }
 
     private fun listCameras() {
         try {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
-            val ids = cm.cameraIdList
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+            val ids = cm?.cameraIdList ?: intArrayOf()
             cameraNames = ids.map { id ->
-                val info = cm.getCameraCharacteristics(id)
-                val facing = info.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)
-                when (facing) {
-                    android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT -> "FRONT"
-                    else -> "REAR"
-                }
+                try {
+                    val info = cm.getCameraCharacteristics(id)
+                    val facing = info.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)
+                    if (facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT) "FRONT" else "REAR"
+                } catch (e: Exception) { "CAM $id" }
             }
+            cameraCount = cameraNames.size
         } catch (e: Exception) {
             cameraNames = emptyList()
+            cameraCount = 0
+            Log.e("DT", "Cameras", e)
         }
     }
 
     fun playSpeaker(top: Boolean) {
         try {
-            toneGen?.release()
+            try { toneGen?.release() } catch (e: Exception) {}
             val stream = if (top) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
             toneGen = ToneGenerator(stream, 100)
             toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 1500)
             if (top) speakerTop = true else speakerBottom = true
             viewRef?.postDelayed({
-                try {
-                    toneGen?.stopTone()
-                    toneGen?.release()
-                    toneGen = null
-                } catch (e: Exception) {}
+                try { toneGen?.stopTone(); toneGen?.release(); toneGen = null } catch (e: Exception) {}
                 speakerTop = false
                 speakerBottom = false
                 invalidateView()
             }, 1500)
             invalidateView()
         } catch (e: Exception) {
+            Log.e("DT", "Speaker", e)
             invalidateView()
         }
     }
@@ -176,6 +194,7 @@ class MainActivity : AppCompatActivity() {
                 invalidateView()
                 return true
             }
+            return super.onKeyDown(keyCode, event)
         }
         lastButtons = "Key: $keyCode"
         invalidateView()
@@ -184,10 +203,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        try {
-            toneGen?.stopTone()
-            toneGen?.release()
-        } catch (e: Exception) {}
+        try { toneGen?.stopTone(); toneGen?.release() } catch (e: Exception) {}
         toneGen = null
     }
 
@@ -195,7 +211,7 @@ class MainActivity : AppCompatActivity() {
         gpsStatus = "Acquiring..."
         invalidateView()
         try {
-            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
             val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
                     gpsAccuracy = "${location.accuracy}m"
@@ -215,6 +231,7 @@ class MainActivity : AppCompatActivity() {
             lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000, 0f, listener, Looper.getMainLooper())
         } catch (e: Exception) {
             gpsStatus = "GPS UNAVAILABLE"
+            Log.e("DT", "GPS", e)
             invalidateView()
         }
     }
@@ -222,9 +239,18 @@ class MainActivity : AppCompatActivity() {
     inner class TestView(ctx: Context) : View(ctx) {
         init { isClickable = true }
 
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val h = MeasureSpec.getSize(heightMeasureSpec)
+            setMeasuredDimension(
+                if (w > 0) w else ctx.resources.displayMetrics.widthPixels,
+                if (h > 0) h else ctx.resources.displayMetrics.heightPixels
+            )
+        }
+
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            val w = width.toFloat()
-            val h = height.toFloat()
+            val w = if (width > 0) width.toFloat() else 1f
+            val h = if (height > 0) height.toFloat() else 1f
             val pad = w * 0.05f
 
             when (selectedTest) {
@@ -259,7 +285,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 4 -> {
                     if (e.action == MotionEvent.ACTION_DOWN) {
-                        displayColor = displayColors[(displayColors.indexOf(displayColor) + 1) % displayColors.size]
+                        val idx = displayColors.indexOf(displayColor)
+                        displayColor = displayColors[(idx + 1) % displayColors.size]
                         invalidateView()
                     }
                     return true
@@ -284,37 +311,38 @@ class MainActivity : AppCompatActivity() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
+            val w = if (width > 0) width.toFloat() else 1f
+            val h = if (height > 0) height.toFloat() else 1f
             val pad = w * 0.05f
 
+            // Display color test - full screen solid
             if (selectedTest == 4) {
                 canvas.drawColor(displayColor)
+                val txtColor = if (displayColor in intArrayOf(Color.WHITE, Color.YELLOW, Color.CYAN))
+                    Color.BLACK else Color.WHITE
                 canvas.drawText("TAP TO CHANGE COLOR", w / 2, h - 50f,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = if (displayColor in listOf(Color.WHITE, Color.YELLOW, Color.CYAN))
-                            Color.BLACK else Color.WHITE
-                        textSize = 22f
-                        textAlign = Paint.Align.CENTER
-                        alpha = 180
+                        color = txtColor; textSize = 22f
+                        textAlign = Paint.Align.CENTER; alpha = 180
                     })
                 return
             }
 
+            // Camera test screen
             if (selectedTest == 7) {
                 canvas.drawColor(Color.BLACK)
-                val name = cameraNames.getOrElse(selectedCam) { "Camera $selectedCam" }
+                val name = if (selectedCam < cameraNames.size) cameraNames[selectedCam] else "Camera $selectedCam"
                 canvas.drawText("CAMERA TEST", w / 2, h * 0.1f,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = Color.WHITE; textSize = w * 0.04f
                         textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                     })
-                canvas.drawText(name, w / 2, h * 0.5f,
+                canvas.drawText(name, w / 2, h * 0.45f,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = Color.parseColor("#58A6FF"); textSize = w * 0.045f
                         textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                     })
-                canvas.drawText("${selectedCam + 1}/${cameraNames.size} cameras", w / 2, h * 0.6f,
+                canvas.drawText("${selectedCam + 1} of $cameraCount cameras", w / 2, h * 0.58f,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = Color.parseColor("#8B949E"); textSize = w * 0.03f
                         textAlign = Paint.Align.CENTER
@@ -327,6 +355,7 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
+            // Default dark background + title
             canvas.drawColor(Color.parseColor("#0D1117"))
             canvas.drawText("DEVICE TESTER", w / 2, h * 0.055f,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -339,13 +368,13 @@ class MainActivity : AppCompatActivity() {
                     var y = h * 0.14f
                     val bh = h * 0.065f
                     val items = listOf(
-                        "TOUCH TEST" to Color.parseColor("#58A6FF"),
-                        "SPEAKER (TOP + BOTTOM)" to Color.parseColor("#4CAF50"),
-                        "WIFI / BT / MAC" to Color.parseColor("#FF9800"),
-                        "DISPLAY (DEAD PIXELS)" to Color.parseColor("#E040FB"),
-                        "BUTTONS TEST" to Color.parseColor("#F44336"),
-                        "GPS TEST" to Color.parseColor("#00BCD4"),
-                        "CAMERA (ALL LENSES)" to Color.parseColor("#FF5722")
+                        Pair("TOUCH TEST", Color.parseColor("#58A6FF")),
+                        Pair("SPEAKER (TOP + BOTTOM)", Color.parseColor("#4CAF50")),
+                        Pair("WIFI / BT / MAC", Color.parseColor("#FF9800")),
+                        Pair("DISPLAY (DEAD PIXELS)", Color.parseColor("#E040FB")),
+                        Pair("BUTTONS TEST", Color.parseColor("#F44336")),
+                        Pair("GPS TEST", Color.parseColor("#00BCD4")),
+                        Pair("CAMERA ($cameraCount lenses)", Color.parseColor("#FF5722"))
                     )
                     for ((label, color) in items) {
                         canvas.drawRoundRect(pad, y, w - pad, y + bh, 12f, 12f,
@@ -363,7 +392,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 1 -> {
-                    canvas.drawText("Tap anywhere - dots show touch points", w / 2, h * 0.15f,
+                    canvas.drawText("Tap anywhere - dots show touch", w / 2, h * 0.15f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#8B949E"); textSize = w * 0.028f
                             textAlign = Paint.Align.CENTER
@@ -374,23 +403,24 @@ class MainActivity : AppCompatActivity() {
                         canvas.drawCircle(p.centerX(), p.centerY(), 18f,
                             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
                     }
-                    canvas.drawText("Points: ${touchPoints.size}  |  BACK = menu", w / 2, h - 50f,
+                    canvas.drawText("Dots: ${touchPoints.size} | BACK = menu", w / 2, h - 50f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#8B949E"); textSize = w * 0.028f
                             textAlign = Paint.Align.CENTER
                         })
                 }
                 2 -> {
-                    val sc = if (speakerTop || speakerBottom) Color.parseColor("#4CAF50") else Color.parseColor("#C9D1D9")
+                    val active = speakerTop || speakerBottom
+                    val sc = if (active) Color.parseColor("#4CAF50") else Color.parseColor("#C9D1D9")
                     canvas.drawText(
-                        if (speakerTop) "TOP SPEAKER PLAYING!" else "TAP LEFT = TOP SPEAKER",
+                        if (speakerTop) "TOP PLAYING!" else "TAP LEFT",
                         w / 4, h * 0.4f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = sc; textSize = w * 0.035f
                             textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         })
                     canvas.drawText(
-                        if (speakerBottom) "BOTTOM SPEAKER PLAYING!" else "TAP RIGHT = BOTTOM SPEAKER",
+                        if (speakerBottom) "BOTTOM PLAYING!" else "TAP RIGHT",
                         w * 3f / 4, h * 0.6f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = sc; textSize = w * 0.035f
@@ -434,7 +464,7 @@ class MainActivity : AppCompatActivity() {
                         })
                 }
                 5 -> {
-                    canvas.drawText("Press physical buttons to see them here:", w / 2, h * 0.2f,
+                    canvas.drawText("Press buttons to see them:", w / 2, h * 0.2f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#C9D1D9"); textSize = w * 0.032f
                             textAlign = Paint.Align.CENTER
@@ -471,7 +501,7 @@ class MainActivity : AppCompatActivity() {
                             color = Color.parseColor("#C9D1D9"); textSize = w * 0.032f
                             textAlign = Paint.Align.CENTER
                         })
-                    canvas.drawText("Walk outside for best fix | BACK=menu", w / 2, h - 50f,
+                    canvas.drawText("Walk outside for best fix", w / 2, h - 50f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#8B949E"); textSize = w * 0.028f
                             textAlign = Paint.Align.CENTER
