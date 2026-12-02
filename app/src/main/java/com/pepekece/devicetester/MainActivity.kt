@@ -80,6 +80,10 @@ class MainActivity : AppCompatActivity() {
     private var spenPressure = 0f
     private var factoryConfirm1 = false
     private var factoryConfirm2 = false
+    private var infoCpu = "--"
+    private var infoRam = "--"
+    private var infoStorage = "--"
+    private var infoImei = "--"
     private var isMoving = false
     private var gpsAdvice = ""
 
@@ -110,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         requestPerm()
         checkWiFi()
         checkCellular()
+        collectDeviceInfo()
         listCameras()
         setupAccelerometer()
         // Detect S Pen / stylus
@@ -137,6 +142,26 @@ class MainActivity : AppCompatActivity() {
         fl.addView(tv)
         setContentView(fl)
         viewRef = tv
+    }
+
+    private fun collectDeviceInfo() {
+        try {
+            infoCpu = android.os.Build.HARDWARE
+        } catch (e: Exception) { infoCpu = "Unknown" }
+        try {
+            val memInfo = android.app.ActivityManager.MemoryInfo()
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            am?.getMemoryInfo(memInfo)
+            infoRam = "${(memInfo.totalMem / 1024 / 1024 / 1024)}GB"
+        } catch (e: Exception) { infoRam = "Unknown" }
+        try {
+            val stat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
+            infoStorage = "${(stat.totalBytes / 1024 / 1024 / 1024)}GB"
+        } catch (e: Exception) { infoStorage = "Unknown" }
+        try {
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            infoImei = tm?.imei ?: "N/A"
+        } catch (e: Exception) { infoImei = "N/A" }
     }
 
     private fun setupAccelerometer() {
@@ -512,8 +537,11 @@ class MainActivity : AppCompatActivity() {
             if (volumeLocked) {
                 // Set to 70%
                 val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                am.setStreamVolume((maxVol * 0.7f).toInt(), 0)
-                am.setStreamVolume((am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) * 0.7f).toInt(), 0)
+                val target = (maxVol * 0.7).toInt()
+                am.setStreamVolume(target, AudioManager.STREAM_MUSIC)
+                val maxVol2 = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+                val target2 = (maxVol2 * 0.7).toInt()
+                am.setStreamVolume(target2, AudioManager.STREAM_VOICE_CALL)
             }
         } catch (e: Exception) { Log.e("DT", "Volume", e) }
         invalidateView()
@@ -563,8 +591,7 @@ class MainActivity : AppCompatActivity() {
                     // If double confirmed, trigger factory reset
                     if (factoryConfirm1 && factoryConfirm2) {
                         try {
-                            val intent = android.content.Intent(android.provider.Settings.ACTION_FACTORY_RESET)
-                            intent.putExtra(android.provider.Settings.EXTRA_RECOVERY_Wipe_DATA, true)
+                            val intent = android.content.Intent("android.settings.FACTORY_RESET")
                             startActivity(intent)
                         } catch (e2: Exception) {
                             try {
@@ -609,7 +636,7 @@ class MainActivity : AppCompatActivity() {
 
             when (selectedTest) {
                 0 -> {
-                    val btns = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+                    val btns = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
                     var y = h * 0.13f
                     val bh = h * 0.058f
                     for (i in btns) {
@@ -716,7 +743,7 @@ class MainActivity : AppCompatActivity() {
             canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (factoryConfirm2) Color.parseColor("#F44336") else Color.parseColor("#30363D")
             })
-            canvas.drawText("R", x, y + r * 0.3f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawText("R", x, y + r * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (factoryConfirm2) Color.WHITE else Color.parseColor("#8B949E")
                 textSize = r; textAlign = Paint.Align.CENTER
             })
@@ -808,7 +835,8 @@ class MainActivity : AppCompatActivity() {
                         Pair("CELLULAR (DATA + SIGNAL)", Color.parseColor("#AB47BC")),
                         Pair("MICROPHONE TEST", Color.parseColor("#00E676")),
                         Pair("BRIGHTNESS TEST", Color.parseColor("#FFD700")),
-                        Pair("VOLUME LOCK (70%)", Color.parseColor("#7C4DFF"))
+                        Pair("VOLUME LOCK (70%)", Color.parseColor("#7C4DFF")),
+                        Pair("DEVICE INFO + IMEI", Color.parseColor("#00BCD4"))
                     )
                     if (hasSpen) {
                         canvas.drawText("S PEN TEST (draw below)", w / 2, y,
@@ -1054,6 +1082,40 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawText("TAP TO TOGGLE", w / 2, h * 0.6f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f
+                            textAlign = Paint.Align.CENTER
+                        })
+                    drawBackButton(canvas, w, h)
+                }
+                12 -> {
+                    canvas.drawText("DEVICE INFO", w / 2, h * 0.1f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.parseColor("#00BCD4"); textSize = w * 0.042f
+                            textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        })
+                    canvas.drawText("CPU: $infoCpu", pad, h * 0.22f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
+                    canvas.drawText("RAM: $infoRam", pad, h * 0.3f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
+                    canvas.drawText("Storage: $infoStorage", pad, h * 0.38f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
+                    canvas.drawText("IMEI: $infoImei", pad, h * 0.46f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#58A6FF"); textSize = w * 0.03f; typeface = Typeface.DEFAULT_BOLD })
+                    // Barcode (simple line pattern from IMEI digits)
+                    val barY = h * 0.55f
+                    val barH = h * 0.08f
+                    var bx = pad
+                    val imeiStr = infoImei.replace("N/A", "000000000000000")
+                    for (c in imeiStr) {
+                        if (c == 'N') continue
+                        val digit = c - '0'
+                        val barW = (3f + digit * 1.5f)
+                        canvas.drawRect(bx, barY, bx + barW, barY + barH,
+                            Paint().apply { color = Color.BLACK })
+                        bx += barW + 2f
+                    }
+                    canvas.drawText(infoImei, w / 2, barY + barH + 25f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.parseColor("#C9D1D9"); textSize = w * 0.024f
                             textAlign = Paint.Align.CENTER
                         })
                     drawBackButton(canvas, w, h)
