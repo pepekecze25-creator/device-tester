@@ -202,12 +202,35 @@ class MainActivity : AppCompatActivity() {
             if (tm != null) {
                 // Try to get signal level
                 try {
-                    val signal = tm.signalStrength
-                    if (signal != null) {
-                        val lvl = signal.level
+                    var gotIt = false
+                    // Try allCellInfo for specific tech signal
+                    try {
+                        val infos = tm.allCellInfo
+                        for (info in infos) {
+                            when (info) {
+                                is android.telephony.CellInfoLte -> {
+                                    cellStrength = info.signalStrengthRsrp.let { if (it > -80) 4 else if (it > -95) 3 else if (it > -110) 2 else 1 }
+                                    gotIt = true
+                                    break
+                                }
+                                is android.telephony.CellInfoWcdma -> {
+                                    cellStrength = info.signalStrength.let { if (it > 15) 4 else if (it > 10) 3 else if (it > 5) 2 else 1 }
+                                    gotIt = true
+                                    break
+                                }
+                                is android.telephony.CellInfoGsm -> {
+                                    cellStrength = info.signalStrength.let { if (it > 20) 4 else if (it > 12) 3 else if (it > 6) 2 else 1 }
+                                    gotIt = true
+                                    break
+                                }
+                                else -> {}
+                            }
+                        }
+                    } catch (e: Exception) {}
+                    if (!gotIt) {
+                        val signal = tm.signalStrength
+                        val lvl = signal?.level ?: 0
                         cellStrength = if (lvl > 0) lvl else 3
-                    } else {
-                        cellStrength = 3
                     }
                     cellSignal = "$cellStrength/4"
                 } catch (e: Exception) {
@@ -270,8 +293,18 @@ class MainActivity : AppCompatActivity() {
             tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
                     try {
-                        cam1?.setPreviewTexture(st)
-                        cam1?.startPreview()
+                        val cam = cam1 ?: return
+                        val params = cam.parameters
+                        val sizes = params.supportedPreviewSizes
+                        if (sizes.isNotEmpty()) {
+                            // Pick a reasonable size (prefer landscape for portrait display)
+                            val best = sizes.filter { it.width > it.height }.minByOrNull { it.width.toLong() * it.height.toLong() } ?: sizes[0]
+                            params.setPreviewSize(best.width, best.height)
+                        }
+                        cam.parameters = params
+                        cam.setDisplayOrientation(90)
+                        cam.setPreviewTexture(st)
+                        cam.startPreview()
                     } catch (e: Exception) { Log.e("DT", "CamPreview", e) }
                 }
                 override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
@@ -403,7 +436,7 @@ class MainActivity : AppCompatActivity() {
                             val v = Math.abs(buf[i].toInt())
                             if (v > maxVal) maxVal = v
                         }
-                        micLevel = (maxVal.toFloat() / 32768f * 4).toInt().coerceIn(0, 4)
+                        micLevel = (maxVal.toFloat() / 32768f * 20).toInt().coerceIn(0, 4)
                     }
                 }
             }
