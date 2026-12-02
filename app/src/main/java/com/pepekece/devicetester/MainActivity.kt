@@ -146,17 +146,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun collectDeviceInfo() {
         try {
-            infoCpu = android.os.Build.HARDWARE
+            infoCpu = android.os.Build.HARDWARE.uppercase()
         } catch (e: Exception) { infoCpu = "Unknown" }
         try {
             val memInfo = android.app.ActivityManager.MemoryInfo()
-            val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-            am?.getMemoryInfo(memInfo)
-            infoRam = "${(memInfo.totalMem / 1024 / 1024 / 1024)}GB"
+            val am2 = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            if (am2 != null) {
+                am2.getMemoryInfo(memInfo)
+                infoRam = "${(memInfo.totalMem / 1073741824)}GB"
+            }
         } catch (e: Exception) { infoRam = "Unknown" }
         try {
-            val stat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
-            infoStorage = "${(stat.totalBytes / 1024 / 1024 / 1024)}GB"
+            val stat = android.os.StatFs(android.os.Environment.getRootDirectory().path)
+            infoStorage = "${(stat.totalBytes / 1073741824)}GB"
         } catch (e: Exception) { infoStorage = "Unknown" }
         try {
             val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
@@ -376,6 +378,14 @@ class MainActivity : AppCompatActivity() {
         if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             if (selectedTest != 0) {
                 if (selectedTest == 9) stopMic()
+                if (selectedTest == 10) {
+                    brightnessActive = false
+                    try {
+                        val p2 = window.attributes
+                        p2.screenBrightness = 1f
+                        window.attributes = p2
+                    } catch (e: Exception) {}
+                }
                 if (selectedTest == 10) { brightnessActive = false; try { val p = window.attributes; p.screenBrightness = 1f; window.attributes = p } catch (e: Exception) {} }
                 selectedTest = 0
                 drawPaths.clear()
@@ -551,43 +561,37 @@ class MainActivity : AppCompatActivity() {
             val h = if (height > 0) height.toFloat() else 1f
             val pad = w * 0.05f
 
-            // Factory reset button check (small R at bottom right)
+            // Factory reset button check (small R at bottom right) - 5 clicks
             if (e.action == MotionEvent.ACTION_DOWN) {
                 val frX = w - 30f
                 val frY = h - 30f
                 val frR = w * 0.025f * 2
-                val frDist = kotlin.math.sqrt((e.x - frX) * (e.x - frX) + (e.y - frY) * (e.y - frY))
+                val dx2 = e.x - frX
+                val dy2 = e.y - frY
+                val frDist = kotlin.math.sqrt(dx2 * dx2 + dy2 * dy2)
                 if (frDist < frR) {
-                    if (factoryConfirm1 && !factoryConfirm2) {
-                        factoryConfirm2 = true
-                        // Show warning - user must tap again within 3 seconds
-                        viewRef?.postDelayed({
-                            factoryConfirm2 = false
-                            factoryConfirm1 = false
-                            invalidateView()
-                        }, 3000)
-                        invalidateView()
-                    } else {
-                        factoryConfirm1 = true
-                        factoryConfirm2 = false
-                        viewRef?.postDelayed({
-                            factoryConfirm1 = false
-                            invalidateView()
-                        }, 3000)
-                        invalidateView()
-                    }
-                    // If double confirmed, trigger factory reset
-                    if (factoryConfirm1 && factoryConfirm2) {
+                    factoryConfirm2++
+                    if (factoryConfirm2 >= 5) {
+                        // 5 clicks confirmed - trigger factory reset
                         try {
-                            val intent = android.content.Intent("android.settings.FACTORY_RESET")
+                            val intent = android.content.Intent(android.provider.Settings.ACTION_FACTORY_RESET)
+                            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                             startActivity(intent)
                         } catch (e2: Exception) {
                             try {
-                                val cmd = "wm lock"
-                                Runtime.getRuntime().exec(cmd)
+                                val intent2 = android.content.Intent("android.settings.FACTORY_RESET")
+                                intent2.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(intent2)
                             } catch (e3: Exception) {}
                         }
                         finish()
+                    } else {
+                        // Reset counter after 2 seconds of no more taps
+                        viewRef?.postDelayed({
+                            factoryConfirm2 = 0
+                            invalidateView()
+                        }, 2000)
+                        invalidateView()
                     }
                     return true
                 }
@@ -613,7 +617,7 @@ class MainActivity : AppCompatActivity() {
 
             when (selectedTest) {
                 0 -> {
-                    val btns = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+                    val btns = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
                     var y = h * 0.13f
                     val bh = h * 0.058f
                     for (i in btns) {
@@ -627,6 +631,7 @@ class MainActivity : AppCompatActivity() {
                             if (i == 8) checkCellular()
                             if (i == 9) startMic()
                             if (i == 10) startBrightness()
+                            if (i == 11) { /* device info - just display */ }
                             if (i == 11) lockVolume()
                             invalidateView()
                             return true
@@ -703,12 +708,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     return true
                 }
-                11 -> {
-                    if (e.action == MotionEvent.ACTION_DOWN) {
-                        lockVolume()
-                    }
-                    return true
-                }
+
             }
             return true
         }
@@ -777,10 +777,10 @@ class MainActivity : AppCompatActivity() {
             val frY2 = h - 30f
             val frR2 = w * 0.025f
             canvas.drawCircle(frX2, frY2, frR2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (factoryConfirm2) Color.parseColor("#F44336") else Color.parseColor("#30363D")
+                color = if (factoryConfirm2 > 0) Color.parseColor("#F44336") else Color.parseColor("#30363D")
             })
-            canvas.drawText("R", frX2, frY2 + frR2 * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (factoryConfirm2) Color.WHITE else Color.parseColor("#8B949E")
+            canvas.drawText(if (factoryConfirm2 > 0) "$factoryConfirm2" else "R", frX2, frY2 + frR2 * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (factoryConfirm2 > 0) Color.WHITE else Color.parseColor("#8B949E")
                 textSize = frR2; textAlign = Paint.Align.CENTER
             })
             if (factoryConfirm2) canvas.drawText("SURE? TAP R AGAIN!", w / 2, h - 80f,
@@ -805,7 +805,6 @@ class MainActivity : AppCompatActivity() {
                         Pair("CELLULAR (DATA + SIGNAL)", Color.parseColor("#AB47BC")),
                         Pair("MICROPHONE TEST", Color.parseColor("#00E676")),
                         Pair("BRIGHTNESS TEST", Color.parseColor("#FFD700")),
-                        Pair("VOLUME LOCK (70%)", Color.parseColor("#7C4DFF")),
                         Pair("DEVICE INFO + IMEI", Color.parseColor("#00BCD4"))
                     )
                     if (hasSpen) {
@@ -1056,7 +1055,7 @@ class MainActivity : AppCompatActivity() {
                         })
                     drawBackButton(canvas, w, h)
                 }
-                12 -> {
+                11 -> {
                     canvas.drawText("DEVICE INFO", w / 2, h * 0.1f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#00BCD4"); textSize = w * 0.042f
