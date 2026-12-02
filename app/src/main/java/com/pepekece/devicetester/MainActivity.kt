@@ -535,10 +535,9 @@ class MainActivity : AppCompatActivity() {
         try {
             val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
             if (volumeLocked) {
-                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                am.setStreamVolume((maxVol * 7 / 10), 0)
-                val maxVol2 = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-                am.setStreamVolume((maxVol2 * 7 / 10), 0)
+                val maxVol: Int = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val vol: Int = maxVol * 7 / 10
+                am.setStreamVolume(vol, 0)
             }
         } catch (e: Exception) { Log.e("DT", "Volume", e) }
         invalidateView()
@@ -776,7 +775,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             canvas.drawColor(Color.parseColor("#0D1117"))
-            canvas.drawText("DEVICE TESTER", w / 2, h * 0.05f,
+            canvas.drawText("PURRIN PHONE TESTER", w / 2, h * 0.05f,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.WHITE; textSize = w * 0.048f
                     textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
