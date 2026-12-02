@@ -507,10 +507,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun stopMic()
-        brightnessActive = false
-        brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
-        brightnessRunnable = null {
+    private fun stopMic() {
         micActive = false
         try { micAudioRecord?.stop(); micAudioRecord?.release() } catch (e: Exception) {}
         micAudioRecord = null
