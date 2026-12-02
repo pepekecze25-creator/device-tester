@@ -18,7 +18,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import android.telephony.SignalStrength
 import android.telephony.TelephonyManager
 import android.util.Log
 import android.view.MotionEvent
@@ -49,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     private var drawPaths = mutableListOf<Path>()
     private var currentPath: Path? = null
     private var displayColor = Color.WHITE
+    private var showBackBtn = false
     private var lastButtons = "none"
     private var gpsStatus = "Acquiring..."
     private var gpsAccuracy = "--"
@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
     private var cameraDevice: CameraDevice? = null
     private var backgroundThread: HandlerThread? = null
     private var backgroundHandler: Handler? = null
+    private var lastTapTime = 0L
 
     private val displayColors = intArrayOf(
         Color.WHITE, Color.BLACK, Color.RED, Color.GREEN,
@@ -75,7 +76,6 @@ class MainActivity : AppCompatActivity() {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            // Extend into cutout/notch area for full screen
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 window.attributes.layoutInDisplayCutoutMode =
                     android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -143,7 +143,7 @@ class MainActivity : AppCompatActivity() {
                 wifiDead = false
                 wifiHidden = false
             } else if (mac == "02:00:00:00:00:00" || mac == null) {
-                wifiMac = "HIDDEN (Android)
+                wifiMac = "HIDDEN"
                 wifiDead = false
                 wifiHidden = true
             } else {
@@ -152,7 +152,7 @@ class MainActivity : AppCompatActivity() {
                 wifiHidden = false
             }
         } catch (e: Exception) {
-            wifiMac = "HIDDEN (Android)
+            wifiMac = "HIDDEN"
             wifiDead = false
             wifiHidden = true
         }
@@ -171,27 +171,23 @@ class MainActivity : AppCompatActivity() {
             val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
             val signal = tm.signalStrength
             if (signal != null) {
-                cellStrength = signal.allLevels.maxOrNull() ?: 0
-                cellSignal = "${cellStrength}/31"
+                cellStrength = signal.level
+                cellSignal = "$cellStrength/4"
             }
-            when (tm.dataState) {
-                TelephonyManager.DATA_CONNECTED -> cellData = "YES"
-                TelephonyManager.DATA_SUSPENDED -> cellData = "SUSP"
-                else -> cellData = "NO"
-            }
+            cellData = if (tm.dataState == TelephonyManager.DATA_CONNECTED) "YES" else "NO"
             cellType = when (tm.networkType) {
-                TelephonyManager.NETWORK_TYPE_LTE -> "4G LTE"
-                TelephonyManager.NETWORK_TYPE_NR -> "5G"
-                TelephonyManager.NETWORK_TYPE_HSPRA,
-                TelephonyManager.NETWORK_TYPE_HSDPA,
-                TelephonyManager.NETWORK_TYPE_HSUPA -> "3G"
-                TelephonyManager.NETWORK_TYPE_UMTS -> "3G"
-                TelephonyManager.NETWORK_TYPE_EDGE, TelephonyManager.NETWORK_TYPE_GPRS -> "2G"
-                TelephonyManager.NETWORK_TYPE_EHRPD -> "3G"
+                20 -> "4G LTE"
+                21 -> "4G LTE"
+                22 -> "4G LTE"
+                12 -> "5G"
+                3, 4, 6, 7, 8, 9, 10, 11 -> "3G"
+                1, 2, 5 -> "2G"
                 else -> "N/A"
             }
         } catch (e: Exception) {
-            cellSignal = "ERR"; cellType = "N/A"; cellData = "NO"
+            cellSignal = "ERR"
+            cellType = "N/A"
+            cellData = "NO"
         }
     }
 
@@ -208,7 +204,8 @@ class MainActivity : AppCompatActivity() {
             }
             cameraCount = cameraNames.size
         } catch (e: Exception) {
-            cameraNames = emptyList(); cameraCount = 0
+            cameraNames = emptyList()
+            cameraCount = 0
         }
     }
 
@@ -228,18 +225,17 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            val root = window.decorView as? FrameLayout
-            val contentRoot = findViewById<View>(android.R.id.content) as? ViewGroup
 
             texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(st: android.view.SurfaceTexture, width: Int, height: Int) {
+                override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, width: Int, height: Int) {
                     st.setDefaultBufferSize(width, height)
                 }
-                override fun onSurfaceTextureSizeChanged(st: android.view.SurfaceTexture, w: Int, h: Int) {}
-                override fun onSurfaceTextureDestroyed(st: android.view.SurfaceTexture): Boolean { return true }
-                override fun onSurfaceTextureUpdated(st: android.view.SurfaceTexture) {}
+                override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { return true }
+                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
             }
 
+            val contentRoot = findViewById<View>(android.R.id.content) as? ViewGroup
             contentRoot?.addView(texture) ?: return
             textureView = texture
 
@@ -257,7 +253,7 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) { Log.e("DT", "Camera", e) }
     }
 
-    private fun startPreview(device: CameraDevice, st: android.view.SurfaceTexture) {
+    private fun startPreview(device: CameraDevice, st: android.graphics.SurfaceTexture) {
         try {
             val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
             val camId = device.cameraId
@@ -300,7 +296,6 @@ class MainActivity : AppCompatActivity() {
     fun playSpeaker(top: Boolean) {
         try {
             try { toneGen?.release() } catch (e: Exception) {}
-            // Use STREAM_VOICE_CALL for earpiece (top), STREAM_MUSIC for loudspeaker (bottom)
             val stream = if (top) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
             toneGen = ToneGenerator(stream, 100)
             toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 1500)
@@ -319,6 +314,7 @@ class MainActivity : AppCompatActivity() {
             if (selectedTest != 0) {
                 selectedTest = 0
                 drawPaths.clear()
+                showBackBtn = false
                 closeCamera()
                 invalidateView()
                 return true
@@ -381,6 +377,22 @@ class MainActivity : AppCompatActivity() {
             val h = if (height > 0) height.toFloat() else 1f
             val pad = w * 0.05f
 
+            // Back button check (small circle at bottom center)
+            if (selectedTest != 0 && showBackBtn) {
+                val btnR = w * 0.04f
+                val btnX = w / 2
+                val btnY = h - 35f
+                val dist = Math.sqrt((e.x - btnX) * (e.x - btnX) + (e.y - btnY) * (e.y - btnY)).toFloat()
+                if (dist < btnR * 2 && e.action == MotionEvent.ACTION_DOWN) {
+                    selectedTest = 0
+                    drawPaths.clear()
+                    showBackBtn = false
+                    closeCamera()
+                    invalidateView()
+                    return true
+                }
+            }
+
             when (selectedTest) {
                 0 -> {
                     val btns = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
@@ -391,6 +403,7 @@ class MainActivity : AppCompatActivity() {
                         if (r.contains(e.x, e.y)) {
                             selectedTest = i
                             drawPaths.clear()
+                            showBackBtn = i != 4
                             if (i == 6) startGps()
                             if (i == 7) openCamera(0)
                             if (i == 8) checkCellular()
@@ -420,8 +433,16 @@ class MainActivity : AppCompatActivity() {
                 }
                 4 -> {
                     if (e.action == MotionEvent.ACTION_DOWN) {
-                        val idx = displayColors.indexOf(displayColor)
-                        displayColor = displayColors[(idx + 1) % displayColors.size]
+                        val now = System.currentTimeMillis()
+                        if (now - lastTapTime < 300) {
+                            // Double tap - toggle back button
+                            showBackBtn = !showBackBtn
+                            lastTapTime = 0L
+                        } else {
+                            val idx = displayColors.indexOf(displayColor)
+                            displayColor = displayColors[(idx + 1) % displayColors.size]
+                            lastTapTime = now
+                        }
                         invalidateView()
                     }
                     return true
@@ -444,6 +465,22 @@ class MainActivity : AppCompatActivity() {
             return true
         }
 
+        private fun drawBackButton(canvas: Canvas, w: Float, h: Float) {
+            if (!showBackBtn) return
+            val r = w * 0.04f
+            val x = w / 2
+            val y = h - 35f
+            canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#30363D")
+            })
+            canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.parseColor("#8B949E")
+            })
+            canvas.drawText("<", x, y + r * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; textSize = r; textAlign = Paint.Align.CENTER
+            })
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val w = if (width > 0) width.toFloat() else 1f
@@ -454,11 +491,17 @@ class MainActivity : AppCompatActivity() {
                 canvas.drawColor(displayColor)
                 val txtColor = if (displayColor in intArrayOf(Color.WHITE, Color.YELLOW, Color.CYAN))
                     Color.BLACK else Color.WHITE
-                canvas.drawText("TAP TO CHANGE | FULL SCREEN", w / 2, h - 40f,
-                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = txtColor; textSize = 20f
-                        textAlign = Paint.Align.CENTER; alpha = 150
+                if (showBackBtn) {
+                    val r = w * 0.04f
+                    val x = w / 2
+                    val y = h - 35f
+                    canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = if (txtColor == Color.BLACK) Color.parseColor("#444444") else Color.parseColor("#333333")
                     })
+                    canvas.drawText("<", x, y + r * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = txtColor; textSize = r; textAlign = Paint.Align.CENTER
+                    })
+                }
                 return
             }
 
@@ -471,11 +514,7 @@ class MainActivity : AppCompatActivity() {
                         textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         setShadowLayer(4f, 1f, 1f, Color.BLACK)
                     })
-                canvas.drawText("TAP = next cam | BACK = menu", w / 2, h - 45f,
-                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.WHITE; textSize = w * 0.026f
-                        textAlign = Paint.Align.CENTER; setShadowLayer(4f, 1f, 1f, Color.BLACK)
-                    })
+                drawBackButton(canvas, w, h)
                 return
             }
 
@@ -528,24 +567,25 @@ class MainActivity : AppCompatActivity() {
                     }
                     for (p in drawPaths) canvas.drawPath(p, pnt)
                     currentPath?.let { canvas.drawPath(it, pnt) }
-                    canvas.drawText("Strokes: ${drawPaths.size} | BACK = clear + menu", w / 2, h - 40f,
+                    canvas.drawText("Strokes: ${drawPaths.size}", w / 2, h - 70f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#8B949E"); textSize = w * 0.026f
                             textAlign = Paint.Align.CENTER
                         })
+                    drawBackButton(canvas, w, h)
                 }
                 2 -> {
                     val active = speakerTop || speakerBottom
                     val sc = if (active) Color.parseColor("#4CAF50") else Color.parseColor("#C9D1D9")
                     canvas.drawText(
-                        if (speakerTop) "EARPIECE PLAYING!" else "TAP LEFT = TOP",
+                        if (speakerTop) "EARPIECE!" else "TAP LEFT",
                         w / 4, h * 0.35f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = sc; textSize = w * 0.032f
                             textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         })
                     canvas.drawText(
-                        if (speakerBottom) "SPEAKER PLAYING!" else "TAP RIGHT = BOTTOM",
+                        if (speakerBottom) "SPEAKER!" else "TAP RIGHT",
                         w * 3f / 4, h * 0.55f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = sc; textSize = w * 0.032f
@@ -553,11 +593,7 @@ class MainActivity : AppCompatActivity() {
                         })
                     canvas.drawLine(w / 2, h * 0.15f, w / 2, h * 0.8f,
                         Paint().apply { color = Color.parseColor("#30363D"); strokeWidth = 1f })
-                    canvas.drawText("BACK = menu", w / 2, h - 40f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#8B949E"); textSize = w * 0.026f
-                            textAlign = Paint.Align.CENTER
-                        })
+                    drawBackButton(canvas, w, h)
                 }
                 3 -> {
                     val wc = if (wifiConn == "YES") Color.parseColor("#4CAF50") else Color.parseColor("#F44336")
@@ -569,9 +605,9 @@ class MainActivity : AppCompatActivity() {
                     val mc = if (wifiHidden) Color.parseColor("#FF9800") else if (wifiDead) Color.parseColor("#F44336") else Color.parseColor("#C9D1D9")
                     canvas.drawText("WiFi MAC: $wifiMac", pad, h * 0.32f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = mc; textSize = w * 0.03f })
-                    if (wifiHidden) canvas.drawText("(privacy)", w - pad, h * 0.32f,
+                    if (wifiHidden) canvas.drawText("Android privacy", w - pad, h * 0.32f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#FF9800"); textSize = w * 0.028f
+                            color = Color.parseColor("#FF9800"); textSize = w * 0.026f
                             textAlign = Paint.Align.RIGHT
                         })
                     if (wifiDead) canvas.drawText("DEAD", w - pad, h * 0.32f,
@@ -587,16 +623,12 @@ class MainActivity : AppCompatActivity() {
                             color = Color.parseColor("#F44336"); textSize = w * 0.038f
                             textAlign = Paint.Align.RIGHT; typeface = Typeface.DEFAULT_BOLD
                         })
-                    canvas.drawText("BACK = menu", w / 2, h - 40f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#8B949E"); textSize = w * 0.026f
-                            textAlign = Paint.Align.CENTER
-                        })
+                    drawBackButton(canvas, w, h)
                 }
                 8 -> {
                     val sigColor = when {
-                        cellStrength >= 20 -> Color.parseColor("#4CAF50")
-                        cellStrength >= 10 -> Color.parseColor("#FF9800")
+                        cellStrength >= 3 -> Color.parseColor("#4CAF50")
+                        cellStrength >= 2 -> Color.parseColor("#FF9800")
                         else -> Color.parseColor("#F44336")
                     }
                     canvas.drawText("CELLULAR", w / 2, h * 0.15f,
@@ -620,29 +652,22 @@ class MainActivity : AppCompatActivity() {
                             color = dataColor; textSize = w * 0.035f
                             textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         })
-                    // Signal bars
                     val barW = w * 0.06f
-                    val barH = h * 0.08f
-                    val baseY = h * 0.7f
-                    val maxBars = 5
-                    val filledBars = (cellStrength.toFloat() / 31f * maxBars).toInt().coerceIn(0, maxBars)
+                    val baseY = h * 0.72f
+                    val maxBars = 4
                     for (i in 0 until maxBars) {
-                        val barColor = if (i < filledBars) sigColor else Color.parseColor("#30363D")
-                        val barH2 = barH * (0.4f + 0.6f * (i + 1) / maxBars.toFloat())
+                        val barColor = if (i < cellStrength) sigColor else Color.parseColor("#30363D")
+                        val barH = h * 0.04f * (1f + i * 0.3f)
                         canvas.drawRoundRect(
-                            w/2 - (maxBars * barW * 1.2f) + i * barW * 1.2f,
-                            baseY - barH2,
-                            w/2 - (maxBars * barW * 1.2f) + i * barW * 1.2f + barW,
+                            w/2 - (maxBars * barW * 1.3f) + i * barW * 1.3f,
+                            baseY - barH,
+                            w/2 - (maxBars * barW * 1.3f) + i * barW * 1.3f + barW,
                             baseY,
                             4f, 4f,
                             Paint().apply { color = barColor }
                         )
                     }
-                    canvas.drawText("BACK = menu", w / 2, h - 40f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#8B949E"); textSize = w * 0.026f
-                            textAlign = Paint.Align.CENTER
-                        })
+                    drawBackButton(canvas, w, h)
                 }
                 5 -> {
                     canvas.drawText("Press buttons to see them:", w / 2, h * 0.2f,
@@ -655,11 +680,7 @@ class MainActivity : AppCompatActivity() {
                             color = Color.parseColor("#58A6FF"); textSize = w * 0.038f
                             textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         })
-                    canvas.drawText("BACK = menu", w / 2, h - 40f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#8B949E"); textSize = w * 0.026f
-                            textAlign = Paint.Align.CENTER
-                        })
+                    drawBackButton(canvas, w, h)
                 }
                 6 -> {
                     canvas.drawText("GPS TEST", w / 2, h * 0.15f,
@@ -682,11 +703,7 @@ class MainActivity : AppCompatActivity() {
                             color = Color.parseColor("#C9D1D9"); textSize = w * 0.03f
                             textAlign = Paint.Align.CENTER
                         })
-                    canvas.drawText("Walk outside for best fix", w / 2, h - 40f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#8B949E"); textSize = w * 0.026f
-                            textAlign = Paint.Align.CENTER
-                        })
+                    drawBackButton(canvas, w, h)
                 }
             }
         }
