@@ -65,10 +65,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Device-Tester.apk
-          tag_name: v1.6
-          name: "Device Tester v1.6"
+          tag_name: v2.0
+          name: "Device Tester v2.0"
           body: |
-            ## Device Tester v1.6
+            ## Device Tester v2.0
 
             All-in-one device diagnostic.
 
