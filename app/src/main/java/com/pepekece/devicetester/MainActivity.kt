@@ -76,6 +76,10 @@ class MainActivity : AppCompatActivity() {
     private var brightnessValue = 1f
     private var brightnessDirection = -1
     private var volumeLocked = false
+    private var hasSpen = false
+    private var spenPressure = 0f
+    private var factoryConfirm1 = false
+    private var factoryConfirm2 = false
     private var isMoving = false
     private var gpsAdvice = ""
 
@@ -108,6 +112,17 @@ class MainActivity : AppCompatActivity() {
         checkCellular()
         listCameras()
         setupAccelerometer()
+        // Detect S Pen / stylus
+        try {
+            val inputManager = getSystemService(Context.INPUT_SERVICE) as android.hardware.input.InputManager
+            val devices = inputManager.inputDeviceIds
+            hasSpen = devices.any { id ->
+                try {
+                    val dev = inputManager.getInputDevice(id) ?: return@any false
+                    dev.sources and android.view.InputDevice.SOURCE_STYLUS != 0
+                } catch (e: Exception) { false }
+            }
+        } catch (e: Exception) { hasSpen = false }
 
         val tv = TestView(this)
         val fl = FrameLayout(this)
@@ -520,6 +535,49 @@ class MainActivity : AppCompatActivity() {
             val h = if (height > 0) height.toFloat() else 1f
             val pad = w * 0.05f
 
+            // Factory reset button check (small R at bottom right)
+            if (e.action == MotionEvent.ACTION_DOWN) {
+                val frX = w - 30f
+                val frY = h - 30f
+                val frR = w * 0.025f * 2
+                val frDist = kotlin.math.sqrt((e.x - frX) * (e.x - frX) + (e.y - frY) * (e.y - frY))
+                if (frDist < frR) {
+                    if (factoryConfirm1 && !factoryConfirm2) {
+                        factoryConfirm2 = true
+                        // Show warning - user must tap again within 3 seconds
+                        viewRef?.postDelayed({
+                            factoryConfirm2 = false
+                            factoryConfirm1 = false
+                            invalidateView()
+                        }, 3000)
+                        invalidateView()
+                    } else {
+                        factoryConfirm1 = true
+                        factoryConfirm2 = false
+                        viewRef?.postDelayed({
+                            factoryConfirm1 = false
+                            invalidateView()
+                        }, 3000)
+                        invalidateView()
+                    }
+                    // If double confirmed, trigger factory reset
+                    if (factoryConfirm1 && factoryConfirm2) {
+                        try {
+                            val intent = android.content.Intent(android.provider.Settings.ACTION_FACTORY_RESET)
+                            intent.putExtra(android.provider.Settings.EXTRA_RECOVERY_Wipe_DATA, true)
+                            startActivity(intent)
+                        } catch (e2: Exception) {
+                            try {
+                                val cmd = "wm lock"
+                                Runtime.getRuntime().exec(cmd)
+                            } catch (e3: Exception) {}
+                        }
+                        finish()
+                    }
+                    return true
+                }
+            }
+
             // Back button check (small circle at bottom center)
             if (selectedTest != 0 && showBackBtn) {
                 val btnR = w * 0.04f
@@ -536,6 +594,17 @@ class MainActivity : AppCompatActivity() {
                     invalidateView()
                     return true
                 }
+            }
+
+            // Draw factory reset button on all screens
+            drawFactoryReset(canvas, w, h)
+            if (factoryConfirm2) {
+                canvas.drawText("ARE YOU SURE? TAP R AGAIN!", w / 2, h - 80f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.parseColor("#F44336"); textSize = w * 0.03f
+                        textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        setShadowLayer(3f, 1f, 1f, Color.BLACK)
+                    })
             }
 
             when (selectedTest) {
@@ -563,11 +632,26 @@ class MainActivity : AppCompatActivity() {
                 }
                 1 -> {
                     when (e.action) {
-                        MotionEvent.ACTION_DOWN -> { currentPath = Path().apply { moveTo(e.x, e.y) } }
-                        MotionEvent.ACTION_MOVE -> { currentPath?.lineTo(e.x, e.y); invalidateView() }
+                        MotionEvent.ACTION_DOWN -> {
+                            currentPath = Path().apply { moveTo(e.x, e.y) }
+                            // Detect stylus
+                            if (e.toolType == MotionEvent.TOOL_TYPE_STYLUS) {
+                                spenPressure = e.pressure
+                            }
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            currentPath?.lineTo(e.x, e.y)
+                            if (e.toolType == MotionEvent.TOOL_TYPE_STYLUS) {
+                                spenPressure = e.pressure
+                            }
+                            invalidateView()
+                        }
                         MotionEvent.ACTION_UP -> {
                             currentPath?.let { drawPaths.add(it) }
                             currentPath = null
+                            if (e.toolType == MotionEvent.TOOL_TYPE_STYLUS) {
+                                spenPressure = e.pressure
+                            }
                             invalidateView()
                         }
                     }
@@ -623,6 +707,19 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             return true
+        }
+
+        private fun drawFactoryReset(canvas: Canvas, w: Float, h: Float) {
+            val x = w - 30f
+            val y = h - 30f
+            val r = w * 0.025f
+            canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (factoryConfirm2) Color.parseColor("#F44336") else Color.parseColor("#30363D")
+            })
+            canvas.drawText("R", x, y + r * 0.3f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (factoryConfirm2) Color.WHITE else Color.parseColor("#8B949E")
+                textSize = r; textAlign = Paint.Align.CENTER
+            })
         }
 
         private fun drawBackButton(canvas: Canvas, w: Float, h: Float) {
@@ -685,6 +782,17 @@ class MainActivity : AppCompatActivity() {
                     textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                 })
 
+            // Draw factory reset button on all screens
+            drawFactoryReset(canvas, w, h)
+            if (factoryConfirm2) {
+                canvas.drawText("ARE YOU SURE? TAP R AGAIN!", w / 2, h - 80f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.parseColor("#F44336"); textSize = w * 0.03f
+                        textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        setShadowLayer(3f, 1f, 1f, Color.BLACK)
+                    })
+            }
+
             when (selectedTest) {
                 0 -> {
                     var y = h * 0.13f
@@ -702,6 +810,14 @@ class MainActivity : AppCompatActivity() {
                         Pair("BRIGHTNESS TEST", Color.parseColor("#FFD700")),
                         Pair("VOLUME LOCK (70%)", Color.parseColor("#7C4DFF"))
                     )
+                    if (hasSpen) {
+                        canvas.drawText("S PEN TEST (draw below)", w / 2, y,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.parseColor("#E040FB"); textSize = w * 0.03f
+                                textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                            })
+                        y += bh + h * 0.01f
+                    }
                     for ((label, btnColor) in items) {
                         canvas.drawRoundRect(pad, y, w - pad, y + bh, 10f, 10f,
                             Paint().apply { color = Color.parseColor("#161B22") })
@@ -730,6 +846,11 @@ class MainActivity : AppCompatActivity() {
                     }
                     for (p in drawPaths) canvas.drawPath(p, pnt)
                     currentPath?.let { canvas.drawPath(it, pnt) }
+                    if (hasSpen) canvas.drawText("S Pen: DETECTED | Pressure: ${"%.2f".format(spenPressure)}", w / 2, h - 100f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.parseColor("#E040FB"); textSize = w * 0.024f
+                            textAlign = Paint.Align.CENTER
+                        })
                     canvas.drawText("Strokes: ${drawPaths.size}", w / 2, h - 70f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#8B949E"); textSize = w * 0.026f
