@@ -533,15 +533,12 @@ class MainActivity : AppCompatActivity() {
     private fun lockVolume() {
         volumeLocked = !volumeLocked
         try {
-            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
             if (volumeLocked) {
-                // Set to 70%
                 val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                val target = (maxVol * 0.7).toInt()
-                am.setStreamVolume(target, 0)
+                am.setStreamVolume((maxVol * 7 / 10), 0)
                 val maxVol2 = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-                val target2 = (maxVol2 * 0.7).toInt()
-                am.setStreamVolume(target2, 0)
+                am.setStreamVolume((maxVol2 * 7 / 10), 0)
             }
         } catch (e: Exception) { Log.e("DT", "Volume", e) }
         invalidateView()
@@ -621,26 +618,6 @@ class MainActivity : AppCompatActivity() {
                     invalidateView()
                     return true
                 }
-            }
-
-            // Draw factory reset button (inline)
-            val frX = w - 30f
-            val frY = h - 30f
-            val frR = w * 0.025f
-            canvas.drawCircle(frX, frY, frR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (factoryConfirm2) Color.parseColor("#F44336") else Color.parseColor("#30363D")
-            })
-            canvas.drawText("R", frX, frY + frR * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (factoryConfirm2) Color.WHITE else Color.parseColor("#8B949E")
-                textSize = frR; textAlign = Paint.Align.CENTER
-            })
-            if (factoryConfirm2) {
-                canvas.drawText("ARE YOU SURE? TAP R AGAIN!", w / 2, h - 80f,
-                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.parseColor("#F44336"); textSize = w * 0.03f
-                        textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
-                        setShadowLayer(3f, 1f, 1f, Color.BLACK)
-                    })
             }
 
             when (selectedTest) {
@@ -804,26 +781,23 @@ class MainActivity : AppCompatActivity() {
                     color = Color.WHITE; textSize = w * 0.048f
                     textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                 })
-
-            // Draw factory reset button (inline)
-            val frX = w - 30f
-            val frY = h - 30f
-            val frR = w * 0.025f
-            canvas.drawCircle(frX, frY, frR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            // Factory reset button (bottom right)
+            val frX2 = w - 30f
+            val frY2 = h - 30f
+            val frR2 = w * 0.025f
+            canvas.drawCircle(frX2, frY2, frR2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (factoryConfirm2) Color.parseColor("#F44336") else Color.parseColor("#30363D")
             })
-            canvas.drawText("R", frX, frY + frR * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawText("R", frX2, frY2 + frR2 * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (factoryConfirm2) Color.WHITE else Color.parseColor("#8B949E")
-                textSize = frR; textAlign = Paint.Align.CENTER
+                textSize = frR2; textAlign = Paint.Align.CENTER
             })
-            if (factoryConfirm2) {
-                canvas.drawText("ARE YOU SURE? TAP R AGAIN!", w / 2, h - 80f,
-                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.parseColor("#F44336"); textSize = w * 0.03f
-                        textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
-                        setShadowLayer(3f, 1f, 1f, Color.BLACK)
-                    })
-            }
+            if (factoryConfirm2) canvas.drawText("SURE? TAP R AGAIN!", w / 2, h - 80f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#F44336"); textSize = w * 0.03f
+                    textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                    setShadowLayer(3f, 1f, 1f, Color.BLACK)
+                })
 
             when (selectedTest) {
                 0 -> {
