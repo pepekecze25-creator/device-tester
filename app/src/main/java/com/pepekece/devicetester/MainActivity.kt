@@ -358,6 +358,16 @@ class MainActivity : AppCompatActivity() {
 
     fun playSpeaker(top: Boolean) {
         try {
+            // Lock volume to 70%
+            try {
+                val am = getSystemService(AUDIO_SERVICE) as? AudioManager
+                am?.let {
+                    val maxV = it.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    it.setStreamVolume(maxV * 70 / 100, 0)
+                    val maxV2 = it.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+                    it.setStreamVolume(maxV2 * 70 / 100, 0)
+                }
+            } catch (e: Exception) { Log.w("DT", "Vol", e) }
             try { toneGen?.release() } catch (e: Exception) {}
             val stream = if (top) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
             toneGen = ToneGenerator(stream, 100)
