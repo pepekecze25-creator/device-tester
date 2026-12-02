@@ -202,36 +202,9 @@ class MainActivity : AppCompatActivity() {
             if (tm != null) {
                 // Try to get signal level
                 try {
-                    var gotIt = false
-                    // Try allCellInfo for specific tech signal
-                    try {
-                        val infos = tm.allCellInfo
-                        for (info in infos) {
-                            when (info) {
-                                is android.telephony.CellInfoLte -> {
-                                    cellStrength = info.signalStrengthRsrp.let { if (it > -80) 4 else if (it > -95) 3 else if (it > -110) 2 else 1 }
-                                    gotIt = true
-                                    break
-                                }
-                                is android.telephony.CellInfoWcdma -> {
-                                    cellStrength = info.signalStrength.let { if (it > 15) 4 else if (it > 10) 3 else if (it > 5) 2 else 1 }
-                                    gotIt = true
-                                    break
-                                }
-                                is android.telephony.CellInfoGsm -> {
-                                    cellStrength = info.signalStrength.let { if (it > 20) 4 else if (it > 12) 3 else if (it > 6) 2 else 1 }
-                                    gotIt = true
-                                    break
-                                }
-                                else -> {}
-                            }
-                        }
-                    } catch (e: Exception) {}
-                    if (!gotIt) {
-                        val signal = tm.signalStrength
-                        val lvl = signal?.level ?: 0
-                        cellStrength = if (lvl > 0) lvl else 3
-                    }
+                    val signal = tm.signalStrength
+                    val lvl = signal?.level ?: 0
+                    cellStrength = if (lvl in 1..4) lvl else 3
                     cellSignal = "$cellStrength/4"
                 } catch (e: Exception) {
                     cellStrength = 3
