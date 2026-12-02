@@ -325,7 +325,7 @@ class MainActivity : AppCompatActivity() {
                         val sizes = params.supportedPreviewSizes
                         if (sizes.isNotEmpty()) {
                             // Pick the LARGEST landscape size for best quality
-                            val best = sizes.filter { it.width > it.height }.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: sizes[0]
+                            val best = sizes.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: sizes[0]
                             params.setPreviewSize(best.width, best.height)
                         }
                         cam.parameters = params
@@ -538,10 +538,10 @@ class MainActivity : AppCompatActivity() {
                 // Set to 70%
                 val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                 val target = (maxVol * 0.7).toInt()
-                am.setStreamVolume(target, AudioManager.STREAM_MUSIC)
+                am.setStreamVolume(target, 0)
                 val maxVol2 = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
                 val target2 = (maxVol2 * 0.7).toInt()
-                am.setStreamVolume(target2, AudioManager.STREAM_VOICE_CALL)
+                am.setStreamVolume(target2, 0)
             }
         } catch (e: Exception) { Log.e("DT", "Volume", e) }
         invalidateView()
@@ -623,8 +623,17 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Draw factory reset button on all screens
-            drawFactoryReset(canvas, w, h)
+            // Draw factory reset button (inline)
+            val frX = w - 30f
+            val frY = h - 30f
+            val frR = w * 0.025f
+            canvas.drawCircle(frX, frY, frR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (factoryConfirm2) Color.parseColor("#F44336") else Color.parseColor("#30363D")
+            })
+            canvas.drawText("R", frX, frY + frR * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (factoryConfirm2) Color.WHITE else Color.parseColor("#8B949E")
+                textSize = frR; textAlign = Paint.Align.CENTER
+            })
             if (factoryConfirm2) {
                 canvas.drawText("ARE YOU SURE? TAP R AGAIN!", w / 2, h - 80f,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -662,13 +671,13 @@ class MainActivity : AppCompatActivity() {
                         MotionEvent.ACTION_DOWN -> {
                             currentPath = Path().apply { moveTo(e.x, e.y) }
                             // Detect stylus
-                            if (e.toolType == MotionEvent.TOOL_TYPE_STYLUS) {
+                            if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
                                 spenPressure = e.pressure
                             }
                         }
                         MotionEvent.ACTION_MOVE -> {
                             currentPath?.lineTo(e.x, e.y)
-                            if (e.toolType == MotionEvent.TOOL_TYPE_STYLUS) {
+                            if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
                                 spenPressure = e.pressure
                             }
                             invalidateView()
@@ -676,7 +685,7 @@ class MainActivity : AppCompatActivity() {
                         MotionEvent.ACTION_UP -> {
                             currentPath?.let { drawPaths.add(it) }
                             currentPath = null
-                            if (e.toolType == MotionEvent.TOOL_TYPE_STYLUS) {
+                            if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
                                 spenPressure = e.pressure
                             }
                             invalidateView()
@@ -734,19 +743,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             return true
-        }
-
-        private fun drawFactoryReset(canvas: Canvas, w: Float, h: Float) {
-            val x = w - 30f
-            val y = h - 30f
-            val r = w * 0.025f
-            canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (factoryConfirm2) Color.parseColor("#F44336") else Color.parseColor("#30363D")
-            })
-            canvas.drawText("R", x, y + r * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (factoryConfirm2) Color.WHITE else Color.parseColor("#8B949E")
-                textSize = r; textAlign = Paint.Align.CENTER
-            })
         }
 
         private fun drawBackButton(canvas: Canvas, w: Float, h: Float) {
@@ -809,8 +805,17 @@ class MainActivity : AppCompatActivity() {
                     textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                 })
 
-            // Draw factory reset button on all screens
-            drawFactoryReset(canvas, w, h)
+            // Draw factory reset button (inline)
+            val frX = w - 30f
+            val frY = h - 30f
+            val frR = w * 0.025f
+            canvas.drawCircle(frX, frY, frR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (factoryConfirm2) Color.parseColor("#F44336") else Color.parseColor("#30363D")
+            })
+            canvas.drawText("R", frX, frY + frR * 0.35f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (factoryConfirm2) Color.WHITE else Color.parseColor("#8B949E")
+                textSize = frR; textAlign = Paint.Align.CENTER
+            })
             if (factoryConfirm2) {
                 canvas.drawText("ARE YOU SURE? TAP R AGAIN!", w / 2, h - 80f,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
