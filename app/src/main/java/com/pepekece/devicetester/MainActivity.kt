@@ -1045,25 +1045,6 @@ class MainActivity : AppCompatActivity() {
                     drawBackButton(canvas, w, h)
                 }
                 11 -> {
-                    canvas.drawText("VOLUME LOCK", w / 2, h * 0.15f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#7C4DFF"); textSize = w * 0.042f
-                            textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
-                        })
-                    val statusColor = if (volumeLocked) Color.parseColor("#00E676") else Color.parseColor("#F44336")
-                    canvas.drawText(if (volumeLocked) "LOCKED AT 70%" else "NOT LOCKED", w / 2, h * 0.4f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = statusColor; textSize = w * 0.05f
-                            textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
-                        })
-                    canvas.drawText("TAP TO TOGGLE", w / 2, h * 0.6f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f
-                            textAlign = Paint.Align.CENTER
-                        })
-                    drawBackButton(canvas, w, h)
-                }
-                11 -> {
                     canvas.drawText("DEVICE INFO", w / 2, h * 0.1f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#00BCD4"); textSize = w * 0.042f
