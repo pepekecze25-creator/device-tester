@@ -18,6 +18,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.telephony.TelephonyManager
 import android.util.Log
 import android.view.MotionEvent
@@ -64,6 +68,8 @@ class MainActivity : AppCompatActivity() {
     private var backgroundThread: HandlerThread? = null
     private var backgroundHandler: Handler? = null
     private var lastTapTime = 0L
+    private var isMoving = false
+    private var gpsAdvice = ""
 
     private val displayColors = intArrayOf(
         Color.WHITE, Color.BLACK, Color.RED, Color.GREEN,
@@ -91,6 +97,7 @@ class MainActivity : AppCompatActivity() {
         checkWiFi()
         checkCellular()
         listCameras()
+        setupAccelerometer()
 
         val tv = TestView(this)
         val fl = FrameLayout(this)
@@ -105,6 +112,24 @@ class MainActivity : AppCompatActivity() {
         fl.addView(tv)
         setContentView(fl)
         viewRef = tv
+    }
+
+    private fun setupAccelerometer() {
+        try {
+            val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+            val sensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+            sm.registerListener(object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val x = event.values[0]
+                    val y = event.values[1]
+                    val z = event.values[2]
+                    val magnitude = kotlin.math.sqrt(x * x + y * y + z * z)
+                    // If magnitude deviates significantly from 9.8, device is moving
+                    isMoving = kotlin.math.abs(magnitude - 9.8f) > 0.5f
+                }
+                override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
+            }, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+        } catch (e: Exception) { Log.e("DT", "Accel", e) }
     }
 
     private fun invalidateView() { viewRef?.postInvalidate() }
@@ -244,7 +269,7 @@ class MainActivity : AppCompatActivity() {
                     override fun onOpened(device: CameraDevice) {
                         cameraDevice = device
                         val st = texture.surfaceTexture ?: return
-                        startPreview(device, st)
+                        startPreview(device, st, camId)
                     }
                     override fun onDisconnected(device: CameraDevice) { device.close() }
                     override fun onError(device: CameraDevice, error: Int) { device.close() }
@@ -253,10 +278,9 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) { Log.e("DT", "Camera", e) }
     }
 
-    private fun startPreview(device: CameraDevice, st: android.graphics.SurfaceTexture) {
+    private fun startPreview(device: CameraDevice, st: android.graphics.SurfaceTexture, camId: String) {
         try {
             val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
-            val camId = device.cameraId
             val chars = cm.getCameraCharacteristics(camId)
             val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
             val sizes = map.getOutputSizes(Surface::class.java)
@@ -343,9 +367,16 @@ class MainActivity : AppCompatActivity() {
                     gpsAccuracy = "${location.accuracy}m"
                     gpsLat = "%.5f".format(location.latitude)
                     gpsLon = "%.5f".format(location.longitude)
-                    if (location.accuracy < 15f) gpsStatus = "EXCELLENT"
-                    else if (location.accuracy < 50f) gpsStatus = "GOOD"
-                    else gpsStatus = "POOR"
+                    if (location.accuracy < 15f) {
+                        gpsStatus = "EXCELLENT"
+                        gpsAdvice = ""
+                    } else if (location.accuracy < 50f) {
+                        gpsStatus = "GOOD"
+                        gpsAdvice = "Try outside for better fix"
+                    } else {
+                        gpsStatus = "POOR"
+                        gpsAdvice = if (isMoving) "Moving - wait and retry" else "Antenna may be broken or blocked"
+                    }
                     invalidateView()
                 }
                 override fun onProviderEnabled(provider: String) {}
@@ -382,7 +413,9 @@ class MainActivity : AppCompatActivity() {
                 val btnR = w * 0.04f
                 val btnX = w / 2
                 val btnY = h - 35f
-                val dist = Math.sqrt((e.x - btnX) * (e.x - btnX) + (e.y - btnY) * (e.y - btnY)).toFloat()
+                val dx = e.x - btnX
+                val dy = e.y - btnY
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
                 if (dist < btnR * 2 && e.action == MotionEvent.ACTION_DOWN) {
                     selectedTest = 0
                     drawPaths.clear()
