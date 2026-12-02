@@ -776,7 +776,13 @@ class MainActivity : AppCompatActivity() {
                 color = if (factoryResetCount > 0) Color.WHITE else Color.parseColor("#8B949E")
                 textSize = frR2; textAlign = Paint.Align.CENTER
             })
-            if (factoryResetCount) canvas.drawText("SURE? TAP R AGAIN!", w / 2, h - 80f,
+            if (factoryResetCount > 0) canvas.drawText("FACTORY RESET: $factoryResetCount/5", w / 2, h - 80f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.parseColor("#F44336"); textSize = w * 0.03f
+                        textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        setShadowLayer(3f, 1f, 1f, Color.BLACK)
+                    })
+            if (false) canvas.drawText("SURE? TAP R AGAIN!", w / 2, h - 80f,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.parseColor("#F44336"); textSize = w * 0.03f
                     textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
