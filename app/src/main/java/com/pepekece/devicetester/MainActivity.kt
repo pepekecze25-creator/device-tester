@@ -532,14 +532,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun lockVolume() {
         volumeLocked = !volumeLocked
-        try {
-            val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
-            if (volumeLocked) {
-                val maxVol: Int = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                val vol: Int = maxVol * 7 / 10
-                am.setStreamVolume(vol, 0)
-            }
-        } catch (e: Exception) { Log.e("DT", "Volume", e) }
         invalidateView()
     }
 
