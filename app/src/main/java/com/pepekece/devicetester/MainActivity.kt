@@ -199,16 +199,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val signal = tm.signalStrength
                     if (signal != null) {
-                        // Use the best available level
-                        val lteLevel = try { signal.getLevel(android.telephony.SignalStrengthTechInfo.TECH_TYPE_LTE) } catch (e: Exception) { -1 }
-                        val nrLevel = try { signal.getLevel(android.telephony.SignalStrengthTechInfo.TECH_TYPE_NR) } catch (e: Exception) { -1 }
-                        val wcdmaLevel = try { signal.getLevel(android.telephony.SignalStrengthTechInfo.TECH_TYPE_WCDMA) } catch (e: Exception) { -1 }
-                        val best = maxOf(lteLevel, nrLevel, wcdmaLevel)
-                        if (best >= 0) {
-                            cellStrength = best
-                        } else {
-                            cellStrength = 4 // default to good
-                        }
+                        cellStrength = signal.level
                         cellSignal = "$cellStrength/4"
                     }
                 } catch (e: Exception) {
