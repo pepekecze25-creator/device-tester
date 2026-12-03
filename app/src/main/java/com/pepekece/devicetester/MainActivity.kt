@@ -32,6 +32,7 @@ import android.telephony.TelephonyManager
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
+import android.util.DisplayMetrics
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -376,11 +377,12 @@ class MainActivity : AppCompatActivity() {
     private fun listCameras() {
         backCams = emptyList(); frontCams = emptyList(); cameraCount = 0; cameraNames = emptyList()
         try {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
-            for (id in cm.cameraIdList) {
-                val facing = cm.getCameraCharacteristics(id)?.get(CameraCharacteristics.LENS_FACING)
-                if (facing == CameraCharacteristics.LENS_FACING_FRONT) frontCams = frontCams + id
-                else backCams = backCams + id
+            val n = android.hardware.Camera.numberOfCameras()
+            for (i in 0 until n) {
+                val info = android.hardware.Camera.CameraInfo()
+                android.hardware.Camera.getCameraInfo(i, info)
+                if (info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT) frontCams = frontCams + i
+                else backCams = backCams + i
             }
             cameraCount = backCams.size + frontCams.size
             cameraNames = (backCams + frontCams).map { "CAM $it" }
@@ -426,7 +428,7 @@ class MainActivity : AppCompatActivity() {
                 camResSizes = sizes.take(6).map { it.width to it.height }
                 if (camResSizes.isEmpty()) camResSizes = listOf(1920 to 1080)
                 if (camResIdx >= camResSizes.size) camResIdx = 0
-                p.pictureSize = android.util.Size(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
+                p.pictureSize = android.hardware.Camera.Size(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
                 val ps = p.supportedPreviewSizes.sortedByDescending { it.width.toLong() * it.height.toLong() }
                 if (ps.isNotEmpty()) p.previewSize = ps[0]
                 val fmodes = p.focusModes
@@ -445,8 +447,8 @@ class MainActivity : AppCompatActivity() {
             val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup)
             if (root != null) {
                 val tv = TextureView(this)
-                val wPx = if (screenW > 0) screenW else context.resources.displayMetrics.widthPixels
-                val hPx = ((if (screenH > 0) screenH else context.resources.displayMetrics.heightPixels) * 0.5f).toInt()
+                val wPx = if (screenW > 0) screenW else resources.displayMetrics.widthPixels
+                val hPx = ((if (screenH > 0) screenH else resources.displayMetrics.heightPixels) * 0.5f).toInt()
                 val lp = FrameLayout.LayoutParams(wPx, hPx, Gravity.TOP)
                 tv.layoutParams = lp
                 root.addView(tv)
@@ -507,7 +509,7 @@ class MainActivity : AppCompatActivity() {
         camResIdx = (camResIdx + 1) % camResSizes.size
         try {
             val p = cam?.parameters ?: return
-            p.pictureSize = android.util.Size(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
+            p.pictureSize = android.hardware.Camera.Size(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
             cam?.parameters = p
         } catch (e: Exception) {}
         invalidateView()
@@ -614,13 +616,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun drawCamControls(canvas: Canvas, w: Float, h: Float) {
         val btns = camBtns(w, h)
-        fun label(r: RectF, txt: String, color: String, size: Float = w * 0.026f) {
+        fun label(r: RectF, txt: String, col: String, size: Float = w * 0.026f) {
             canvas.drawRoundRect(r, 10f, 10f, Paint().apply { color = Color.parseColor("#1A2027") })
             canvas.drawRoundRect(r, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.parseColor(color)
+                style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.parseColor(col)
             })
             canvas.drawText(txt, r.centerX(), r.centerY() + r.height() * 0.35f,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor(color); textSize = size; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor(col); textSize = size; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
         }
         label(btns["back"]!!, if (curFacing == 1) "\u2192 BACK" else "\u2192 FRONT", "#64B5F6")
         label(btns["lens"]!!, "LENS \u25C6", "#4CAF50")
@@ -735,12 +737,17 @@ class MainActivity : AppCompatActivity() {
                     ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 200)
                     return
                 }
-                val cm = getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager ?: return
                 var torchId = -1
-                for (id in cm.cameraIdList) {
-                    val ch = cm.getCameraCharacteristics(id)
-                    val fl = ch.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) ?: false
-                    if (fl) { torchId = id; break }
+                val n = android.hardware.Camera.numberOfCameras()
+                for (i in 0 until n) {
+                    if (torchId != -1) break
+                    try {
+                        val c = android.hardware.Camera.open(i)
+                        val pm = c.parameters
+                        val has = pm.flashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_TORCH)
+                        try { c.release() } catch (e: Exception) {}
+                        if (has) torchId = i
+                    } catch (e: Exception) {}
                 }
                 if (torchId == -1) { flashOn = false; invalidateView(); return }
                 val cam = android.hardware.Camera.open(torchId)
@@ -766,7 +773,6 @@ class MainActivity : AppCompatActivity() {
     // ---------- CHARGER TEST ----------
     private fun readCharger() {
         try {
-            val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
             val stat = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val status = stat?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
             chgStatus = when (status) {
@@ -785,7 +791,7 @@ class MainActivity : AppCompatActivity() {
             }
             val volt = stat?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
             chgVoltage = if (volt > 0) "${volt} mV" else "n/a"
-            val microA = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW, 0) ?: 0
+            val microA = Math.abs(stat?.getIntExtra(BatteryManager.EXTRA_CURRENT_NOW, 0) ?: 0)
             chgCurrent = if (microA != 0) "${microA / 1000f} mA" else "n/a"
             if (volt > 0 && microA != 0) {
                 val watts = (volt * microA) * 1e-9
@@ -793,15 +799,9 @@ class MainActivity : AppCompatActivity() {
             } else {
                 chgWatts = "n/a"
             }
-            val health = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_HEALTH, -1) ?: -1
-            chgHealth = when (health) {
-                2 -> "GOOD"
-                3 -> "OVERHEAT"
-                4 -> "DEAD"
-                5 -> "OVERVOLTAGE"
-                6 -> "COLD"
-                else -> "not reported"
-            }
+            chgHealth = if (status == BatteryManager.BATTERY_STATUS_FULL) "FULL"
+                else if (status == BatteryManager.BATTERY_STATUS_CHARGING) "CHARGING OK"
+                else "see Settings > Battery"
         } catch (e: Exception) {
             chgStatus = "ERROR"; chgVoltage = "n/a"; chgCurrent = "n/a"
             chgWatts = "n/a"; chgHealth = "n/a"; chgPlugged = "n/a"
