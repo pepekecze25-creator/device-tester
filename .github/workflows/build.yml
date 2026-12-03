@@ -65,25 +65,29 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Purrin-Phone-Tester.apk
-          tag_name: v2.1
-          name: "Device Tester v2.0"
+          tag_name: v2.5
+          name: "Device Tester v2.5"
           body: |
-            ## Device Tester v2.0
+            ## Device Tester v2.5
 
-            All-in-one device diagnostic.
+            All-in-one Android device diagnostic.
+
+            ### What's new in v2.5:
+            - Brightness test now reliably stops and restores your brightness
+            - Speaker test plays a short, clear tone (earpiece / bottom)
+            - IMEI screen shows a helpful hint when the ROM blocks it
 
             ### Tests:
-            - TOUCH - find dead zones
-            - SPEAKER - play beep
-            - WIFI - connection check
-            - DISPLAY - solid colors (dead pixels)
-            - BUTTONS - test physical keys
-            - GPS - accuracy + verdict (NEW)
+            - TOUCH, SPEAKER, WIFI/BT/MAC, CELLULAR, DISPLAY, BUTTONS,
+              GPS, CAMERA, MICROPHONE, BRIGHTNESS, DEVICE INFO + IMEI
 
             ### Features:
             - 100% brightness on open
             - Screen stays on
             - Fullscreen
+
+            ---
+            Made with the help of a local AI (Qwen3.8).
           draft: false
           prerelease: false
         env:
