@@ -375,12 +375,13 @@ class MainActivity : AppCompatActivity() {
     private fun listCameras() {
         backCams = emptyList(); frontCams = emptyList(); cameraCount = 0; cameraNames = emptyList()
         try {
-            val n = android.hardware.Camera.numberOfCameras()
-            for (i in 0 until n) {
-                val info = android.hardware.Camera.CameraInfo()
-                android.hardware.Camera.getCameraInfo(i, info)
-                if (info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT) frontCams = frontCams + i
-                else backCams = backCams + i
+            for (i in 0 until 8) {
+                try {
+                    val info = android.hardware.Camera.CameraInfo()
+                    android.hardware.Camera.getCameraInfo(i, info)
+                    if (info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT) frontCams = frontCams + i
+                    else backCams = backCams + i
+                } catch (e: Exception) { break }
             }
             cameraCount = backCams.size + frontCams.size
             cameraNames = (backCams + frontCams).map { "CAM $it" }
@@ -422,24 +423,24 @@ class MainActivity : AppCompatActivity() {
             cam = android.hardware.Camera.open(id)
             val p = cam?.parameters
             if (p != null) {
-                val sizes = p.pictureSizes.sortedByDescending { it.width.toLong() * it.height.toLong() }
+                val sizes = p.supportedPictureSizes.sortedByDescending { it.width.toLong() * it.height.toLong() }
                 camResSizes = sizes.take(6).map { it.width to it.height }
                 if (camResSizes.isEmpty()) camResSizes = listOf(1920 to 1080)
                 if (camResIdx >= camResSizes.size) camResIdx = 0
                 p.setPictureSize(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
                 val ps = p.supportedPreviewSizes.sortedByDescending { it.width.toLong() * it.height.toLong() }
                 if (ps.isNotEmpty()) p.setPreviewSize(ps[0].width, ps[0].height)
-                val fmodes = p.focusModes
+                val fmodes = p.supportedFocusModes
                 if (fmodes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
                     p.focusMode = android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE; camFocus = "CONTINUOUS"
                 } else if (fmodes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_AUTO)) {
                     p.focusMode = android.hardware.Camera.Parameters.FOCUS_MODE_AUTO; camFocus = "AUTO"
                 }
-                if (p.flashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_OFF)) {
+                if (p.supportedFlashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_OFF)) {
                     p.flashMode = android.hardware.Camera.Parameters.FLASH_MODE_OFF; camFlashMode = "OFF"
                 }
-                cam?.maxZoom?.let { camMaxZoom = it }
-                try { cam?.zoom = 0 } catch (e: Exception) {}
+                camMaxZoom = camGetMaxZoom()
+                camSetZoom(0)
                 camZoom = 0
             }
             val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup)
@@ -522,7 +523,7 @@ class MainActivity : AppCompatActivity() {
                 "AUTO" -> android.hardware.Camera.Parameters.FOCUS_MODE_AUTO
                 else -> android.hardware.Camera.Parameters.FOCUS_MODE_EDOF
             }
-            if (p.focusModes.contains(m)) p.focusMode = m
+            if (p.supportedFocusModes.contains(m)) p.focusMode = m
             cam?.parameters = p
         } catch (e: Exception) {}
         invalidateView()
@@ -538,7 +539,7 @@ class MainActivity : AppCompatActivity() {
                 "TORCH" -> android.hardware.Camera.Parameters.FLASH_MODE_TORCH
                 else -> android.hardware.Camera.Parameters.FLASH_MODE_OFF
             }
-            if (p.flashModes.contains(m)) p.flashMode = m
+            if (p.supportedFlashModes.contains(m)) p.flashMode = m
             cam?.parameters = p
         } catch (e: Exception) {}
         invalidateView()
@@ -546,26 +547,31 @@ class MainActivity : AppCompatActivity() {
 
     private fun camZoom(delta: Int) {
         try {
-            val c = cam ?: return
-            val max = c.maxZoom
+            if (cam == null) return
+            val max = camGetMaxZoom()
             if (max <= 0) return
-            var z = c.zoom + delta
+            var z = camGetZoom() + delta
             if (z < 0) z = 0
             if (z > max) z = max
-            c.zoom = z
+            camSetZoom(z)
             camZoom = z
         } catch (e: Exception) {}
         invalidateView()
     }
 
+    private fun camGetMaxZoom(): Int {
+        return try { (android.hardware.Camera::class.java.getMethod("getMaxZoom").invoke(cam) as Int) } catch (e: Exception) { 0 }
+    }
+    private fun camGetZoom(): Int {
+        return try { (android.hardware.Camera::class.java.getMethod("getZoom").invoke(cam) as Int) } catch (e: Exception) { 0 }
+    }
+    private fun camSetZoom(z: Int) {
+        try { android.hardware.Camera::class.java.getMethod("setZoom", Int::class.javaPrimitiveType).invoke(cam, z) } catch (e: Exception) {}
+    }
+
     private fun camTapFocus(x: Float, y: Float) {
         try {
             val c = cam ?: return
-            try {
-                val p = c.parameters
-                if (p.focusModes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_AUTO)) p.focusMode = android.hardware.Camera.Parameters.FOCUS_MODE_AUTO
-                c.parameters = p
-            } catch (e: Exception) {}
             c.autoFocus(null)
         } catch (e: Exception) { Log.e("DT", "Focus", e) }
     }
@@ -735,21 +741,20 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
                 var torchId = -1
-                val n = android.hardware.Camera.numberOfCameras()
-                for (i in 0 until n) {
+                for (i in 0 until 8) {
                     if (torchId != -1) break
                     try {
                         val c = android.hardware.Camera.open(i)
                         val pm = c.parameters
-                        val has = pm.flashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_TORCH)
+                        val has = pm.supportedFlashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_TORCH)
                         try { c.release() } catch (e: Exception) {}
                         if (has) torchId = i
-                    } catch (e: Exception) {}
+                    } catch (e: Exception) { break }
                 }
                 if (torchId == -1) { flashOn = false; invalidateView(); return }
                 val cam = android.hardware.Camera.open(torchId)
                 val p = cam.parameters
-                if (p.flashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_TORCH)) {
+                if (p.supportedFlashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_TORCH)) {
                     p.flashMode = android.hardware.Camera.Parameters.FLASH_MODE_TORCH
                     cam.parameters = p
                 }
@@ -788,7 +793,7 @@ class MainActivity : AppCompatActivity() {
             }
             val volt = stat?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
             chgVoltage = if (volt > 0) "${volt} mV" else "n/a"
-            val microA = Math.abs(stat?.getIntExtra(BatteryManager.EXTRA_CURRENT_NOW, 0) ?: 0)
+            val microA = Math.abs(stat?.getIntExtra("current_now", 0) ?: 0)
             chgCurrent = if (microA != 0) "${microA / 1000f} mA" else "n/a"
             if (volt > 0 && microA != 0) {
                 val watts = (volt * microA) * 1e-9
