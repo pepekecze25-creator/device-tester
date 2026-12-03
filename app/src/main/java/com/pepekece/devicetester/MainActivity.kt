@@ -2,6 +2,8 @@ package com.pepekece.devicetester
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.hardware.camera2.*
@@ -18,12 +20,17 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.BatteryManager
+import java.io.File
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.telephony.TelephonyManager
 import android.util.Log
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
@@ -96,6 +103,35 @@ class MainActivity : AppCompatActivity() {
     private var imeiDiag2 = ""
     private var isMoving = false
     private var gpsAdvice = ""
+    private var infoModel = "--"
+    private var infoAndroid = "--"
+    private var infoRes = "--"
+    private var appLogo: Bitmap? = null
+    private var screenW = 0
+    private var screenH = 0
+    private var vibActive = false
+    private var vibThread: Thread? = null
+    private var flashOn = false
+    private var flashCam: android.hardware.Camera? = null
+    private var chgStatus = "--"
+    private var chgVoltage = "--"
+    private var chgCurrent = "--"
+    private var chgWatts = "--"
+    private var chgHealth = "--"
+    private var chgPlugged = "--"
+    private var cam: android.hardware.Camera? = null
+    private var backCams: List<Int> = emptyList()
+    private var frontCams: List<Int> = emptyList()
+    private var curFacing = 0
+    private var curCamIdx = 0
+    private var camMaxZoom = 0
+    private var camZoom = 0
+    private var camFocus = "CONTINUOUS"
+    private var camFlashMode = "OFF"
+    private var camResSizes: List<Pair<Int, Int>> = emptyList()
+    private var camResIdx = 0
+    private var captureFile: File? = null
+    private var thumb: Bitmap? = null
 
     private val displayColors = intArrayOf(
         Color.WHITE, Color.BLACK, Color.RED, Color.GREEN,
@@ -125,6 +161,8 @@ class MainActivity : AppCompatActivity() {
         checkWiFi()
         checkCellular()
         collectDeviceInfo()
+        collectExtraInfo()
+        try { val dm = resources.displayMetrics; screenW = dm.widthPixels; screenH = dm.heightPixels } catch (e: Exception) {}
         listCameras()
         setupAccelerometer()
         // Detect S Pen / stylus
@@ -336,78 +374,455 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun listCameras() {
+        backCams = emptyList(); frontCams = emptyList(); cameraCount = 0; cameraNames = emptyList()
         try {
             val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
-            val ids = cm.cameraIdList
-            cameraNames = ids.map { id ->
-                try {
-                    val info = cm.getCameraCharacteristics(id)
-                    val facing = info.get(CameraCharacteristics.LENS_FACING)
-                    if (facing == CameraCharacteristics.LENS_FACING_FRONT) "FRONT" else "REAR"
-                } catch (e: Exception) { "CAM $id" }
+            for (id in cm.cameraIdList) {
+                val facing = cm.getCameraCharacteristics(id)?.get(CameraCharacteristics.LENS_FACING)
+                if (facing == CameraCharacteristics.LENS_FACING_FRONT) frontCams = frontCams + id
+                else backCams = backCams + id
             }
-            cameraCount = cameraNames.size
-        } catch (e: Exception) {
-            cameraNames = emptyList()
-            cameraCount = 0
-        }
+            cameraCount = backCams.size + frontCams.size
+            cameraNames = (backCams + frontCams).map { "CAM $it" }
+        } catch (e: Exception) {}
     }
 
-    private var cam1: android.hardware.Camera? = null
+    private fun currentList(): List<Int> = if (curFacing == 1) frontCams else backCams
+
+    private fun curCamId(): Int? {
+        val list = currentList()
+        if (list.isNotEmpty()) { if (curCamIdx >= list.size) curCamIdx = 0; return list[curCamIdx] }
+        return (if (frontCams.isEmpty()) null else frontCams[0])
+    }
+
+    private fun camResMP(): Int {
+        val r = camResSizes.getOrElse(camResIdx) { 1920 to 1080 }
+        return ((r.first * r.second) / 1_000_000).coerceAtLeast(0)
+    }
 
     private fun openCamera(index: Int) {
+        stopFlash()
         closeCamera()
+        curFacing = 0
+        curCamIdx = 0
+        openCurrentCamera()
+    }
+
+    private fun openCurrentCamera() {
+        deleteCapture()
         try {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 200)
                 return
             }
-            cam1 = android.hardware.Camera.open(index)
-            val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup) ?: return
-            val tv = TextureView(this)
-            tv.layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            root.addView(tv)
-            textureView = tv
-            tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
-                    try {
-                        val cam = cam1 ?: return
-                        val params = cam.parameters
-                        val sizes = params.supportedPreviewSizes
-                        if (sizes.isNotEmpty()) {
-                            // Pick the LARGEST landscape size for best quality
-                            val best = sizes.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: sizes[0]
-                            params.setPreviewSize(best.width, best.height)
-                        }
-                        cam.parameters = params
-                        cam.setDisplayOrientation(90)
-                        cam.setPreviewTexture(st)
-                        cam.startPreview()
-                    } catch (e: Exception) { Log.e("DT", "CamPreview", e) }
+        } catch (e: Exception) {}
+        val id = curCamId()
+        if (id == null) { return }
+        try {
+            cam = android.hardware.Camera.open(id)
+            val p = cam?.parameters
+            if (p != null) {
+                val sizes = p.pictureSizes.sortedByDescending { it.width.toLong() * it.height.toLong() }
+                camResSizes = sizes.take(6).map { it.width to it.height }
+                if (camResSizes.isEmpty()) camResSizes = listOf(1920 to 1080)
+                if (camResIdx >= camResSizes.size) camResIdx = 0
+                p.pictureSize = android.util.Size(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
+                val ps = p.supportedPreviewSizes.sortedByDescending { it.width.toLong() * it.height.toLong() }
+                if (ps.isNotEmpty()) p.previewSize = ps[0]
+                val fmodes = p.focusModes
+                if (fmodes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
+                    p.focusMode = android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE; camFocus = "CONTINUOUS"
+                } else if (fmodes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_AUTO)) {
+                    p.focusMode = android.hardware.Camera.Parameters.FOCUS_MODE_AUTO; camFocus = "AUTO"
                 }
-                override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
-                override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { return true }
-                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                if (p.flashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_OFF)) {
+                    p.flashMode = android.hardware.Camera.Parameters.FLASH_MODE_OFF; camFlashMode = "OFF"
+                }
+                cam?.maxZoom?.let { camMaxZoom = it }
+                try { cam?.zoom = 0 } catch (e: Exception) {}
+                camZoom = 0
+            }
+            val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup)
+            if (root != null) {
+                val tv = TextureView(this)
+                val wPx = if (screenW > 0) screenW else context.resources.displayMetrics.widthPixels
+                val hPx = ((if (screenH > 0) screenH else context.resources.displayMetrics.heightPixels) * 0.5f).toInt()
+                val lp = FrameLayout.LayoutParams(wPx, hPx, Gravity.TOP)
+                tv.layoutParams = lp
+                root.addView(tv)
+                textureView = tv
+                tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                        try {
+                            val c = cam ?: return
+                            c.setDisplayOrientation(if (curFacing == 1) 270 else 90)
+                            c.setPreviewTexture(st)
+                            c.startPreview()
+                        } catch (e: Exception) { Log.e("DT", "Cam", e) }
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                    override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { return true }
+                    override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                }
             }
         } catch (e: Exception) {
             Log.e("DT", "Camera", e)
-            try { cam1?.release(); cam1 = null } catch (e2: Exception) {}
+            try { cam?.release(); cam = null } catch (e2: Exception) {}
         }
+        invalidateView()
     }
 
     fun closeCamera() {
-        try { cam1?.release(); cam1 = null } catch (e: Exception) {}
+        try { cam?.release(); cam = null } catch (e: Exception) {}
         try { cameraDevice?.close(); cameraDevice = null } catch (e: Exception) {}
         try { backgroundThread?.quitSafely(); backgroundThread = null } catch (e: Exception) {}
         backgroundHandler = null
+        deleteCapture()
         try {
             val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup)
             textureView?.let { root?.removeView(it) }
             textureView = null
         } catch (e: Exception) {}
+    }
+
+    private fun camToggleFrontBack() {
+        val target = if (curFacing == 1) 0 else 1
+        if ((if (target == 1) frontCams else backCams).isEmpty()) {
+            if ((if (curFacing == 1) backCams else frontCams).isNotEmpty()) curFacing = if (curFacing == 1) 0 else 1
+            else return
+        } else {
+            curFacing = target
+        }
+        curCamIdx = 0
+        openCurrentCamera()
+    }
+
+    private fun camNextLens() {
+        val list = currentList()
+        if (list.size > 1) { curCamIdx = (curCamIdx + 1) % list.size; openCurrentCamera() }
+    }
+
+    private fun camCycleRes() {
+        if (camResSizes.size <= 1) return
+        camResIdx = (camResIdx + 1) % camResSizes.size
+        try {
+            val p = cam?.parameters ?: return
+            p.pictureSize = android.util.Size(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
+            cam?.parameters = p
+        } catch (e: Exception) {}
+        invalidateView()
+    }
+
+    private fun camCycleFocus() {
+        val modes = listOf("CONTINUOUS", "AUTO", "MANUAL")
+        camFocus = modes[(modes.indexOf(camFocus) + 1) % modes.size]
+        try {
+            val p = cam?.parameters ?: return
+            val m = when (camFocus) {
+                "CONTINUOUS" -> android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE
+                "AUTO" -> android.hardware.Camera.Parameters.FOCUS_MODE_AUTO
+                else -> android.hardware.Camera.Parameters.FOCUS_MODE_EDOF
+            }
+            if (p.focusModes.contains(m)) p.focusMode = m
+            cam?.parameters = p
+        } catch (e: Exception) {}
+        invalidateView()
+    }
+
+    private fun camCycleFlash() {
+        val modes = listOf("OFF", "ON", "TORCH")
+        camFlashMode = modes[(modes.indexOf(camFlashMode) + 1) % modes.size]
+        try {
+            val p = cam?.parameters ?: return
+            val m = when (camFlashMode) {
+                "ON" -> android.hardware.Camera.Parameters.FLASH_MODE_ON
+                "TORCH" -> android.hardware.Camera.Parameters.FLASH_MODE_TORCH
+                else -> android.hardware.Camera.Parameters.FLASH_MODE_OFF
+            }
+            if (p.flashModes.contains(m)) p.flashMode = m
+            cam?.parameters = p
+        } catch (e: Exception) {}
+        invalidateView()
+    }
+
+    private fun camZoom(delta: Int) {
+        try {
+            val c = cam ?: return
+            val max = c.maxZoom
+            if (max <= 0) return
+            var z = c.zoom + delta
+            if (z < 0) z = 0
+            if (z > max) z = max
+            c.zoom = z
+            camZoom = z
+        } catch (e: Exception) {}
+        invalidateView()
+    }
+
+    private fun camTapFocus(x: Float, y: Float) {
+        try {
+            val c = cam ?: return
+            try {
+                val p = c.parameters
+                if (p.focusModes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_AUTO)) p.focusMode = android.hardware.Camera.Parameters.FOCUS_MODE_AUTO
+                c.parameters = p
+            } catch (e: Exception) {}
+            c.autoFocus(null)
+        } catch (e: Exception) { Log.e("DT", "Focus", e) }
+    }
+
+    private fun camCapture() {
+        try {
+            val c = cam ?: return
+            val dir = getExternalFilesDir(null) ?: cacheDir
+            val f = File(dir, "capture_${System.currentTimeMillis()}.jpg")
+            c.takePicture(null, null) { data, _ ->
+                try {
+                    f.writeBytes(data)
+                    captureFile = f
+                    thumb = BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = 8 })
+                    try { c.startPreview() } catch (e: Exception) {}
+                    runOnUiThread { invalidateView() }
+                } catch (e: Exception) { Log.e("DT", "Cap", e) }
+            }
+        } catch (e: Exception) { Log.e("DT", "Cap", e) }
+    }
+
+    private fun deleteCapture() {
+        try { captureFile?.delete(); captureFile = null } catch (e: Exception) {}
+        thumb = null
+    }
+
+    private fun camBtns(w: Float, h: Float): Map<String, RectF> {
+        val pad = w * 0.04f
+        val bh = h * 0.05f
+        val m = mutableMapOf<String, RectF>()
+        var y = h * 0.60f
+        m["back"] = RectF(pad, y, w * 0.33f, y + bh)
+        m["lens"] = RectF(w * 0.35f, y, w * 0.60f, y + bh)
+        m["res"] = RectF(w * 0.62f, y, w - pad, y + bh)
+        y += bh + h * 0.012f
+        m["focus"] = RectF(pad, y, w * 0.47f, y + bh)
+        m["flash"] = RectF(w * 0.49f, y, w - pad, y + bh)
+        y += bh + h * 0.012f
+        m["zminus"] = RectF(pad, y, pad + bh, y + bh)
+        m["zval"] = RectF(pad + bh + w * 0.015f, y, w * 0.5f, y + bh)
+        m["zplus"] = RectF(w * 0.5f, y, w * 0.5f + bh, y + bh)
+        m["shutter"] = RectF(w - pad - bh, y, w - pad, y + bh)
+        return m
+    }
+
+    private fun drawCamControls(canvas: Canvas, w: Float, h: Float) {
+        val btns = camBtns(w, h)
+        fun label(r: RectF, txt: String, color: String, size: Float = w * 0.026f) {
+            canvas.drawRoundRect(r, 10f, 10f, Paint().apply { color = Color.parseColor("#1A2027") })
+            canvas.drawRoundRect(r, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.parseColor(color)
+            })
+            canvas.drawText(txt, r.centerX(), r.centerY() + r.height() * 0.35f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor(color); textSize = size; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+        }
+        label(btns["back"]!!, if (curFacing == 1) "\u2192 BACK" else "\u2192 FRONT", "#64B5F6")
+        label(btns["lens"]!!, "LENS \u25C6", "#4CAF50")
+        label(btns["res"]!!, "RES: ${camResMP()}MP", "#FF9800")
+        label(btns["focus"]!!, "FOCUS: $camFocus", "#E040FB")
+        label(btns["flash"]!!, "FLASH: $camFlashMode", "#FFC107")
+        label(btns["zminus"]!!, "\u2212", "#C9D1D9")
+        label(btns["zval"]!!, "ZOOM ${camZoom} ${if (camMaxZoom > 0) "/$camMaxZoom" else ""}", "#C9D1D9")
+        label(btns["zplus"]!!, "+", "#C9D1D9")
+        val s = btns["shutter"]!!
+        canvas.drawOval(s, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F44336") })
+        canvas.drawText("SHOOT", s.centerX(), s.centerY() + s.height() * 0.32f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = s.height() * 0.34f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+    }
+
+    // ---------- MENU (grid of square icon tiles) ----------
+    private data class MenuTile(val id: Int, val label: String, val icon: String, val color: Int)
+    private val menuItems = listOf(
+        MenuTile(1, "TOUCH", "\uD83D\uDc46", Color.parseColor("#58A6FF")),
+        MenuTile(2, "SPEAKER", "\uD83D\uDD0A", Color.parseColor("#4CAF50")),
+        MenuTile(3, "NETWORK", "\uD83D\uDCE6", Color.parseColor("#FF9800")),
+        MenuTile(4, "DISPLAY", "\uD83D\uDCCA\uFE0F", Color.parseColor("#E040FB")),
+        MenuTile(5, "BUTTONS", "\uD83D\uDD18", Color.parseColor("#F44336")),
+        MenuTile(6, "GPS", "\uD83D\uDCCD", Color.parseColor("#00BCD4")),
+        MenuTile(7, "CAMERA", "\uD83D\uDCF7", Color.parseColor("#FF5722")),
+        MenuTile(8, "CELLULAR", "\uD83D\uDE01", Color.parseColor("#AB47BC")),
+        MenuTile(9, "MIC", "\uD83C\uDFA4", Color.parseColor("#00E676")),
+        MenuTile(10, "BRIGHTNESS", "\u2600\uFE0F", Color.parseColor("#FFD700")),
+        MenuTile(11, "INFO", "\u2139\uFE0F", Color.parseColor("#29B6F6")),
+        MenuTile(12, "VIBRATE", "\uD83D\uDCF3", Color.parseColor("#64B5F6")),
+        MenuTile(13, "TORCH", "\uD83D\uDD26", Color.parseColor("#FFC107")),
+        MenuTile(14, "CHARGER", "\uD83D\uDD0C", Color.parseColor("#26A69A"))
+    )
+
+    private fun menuRects(w: Float, h: Float, pad: Float): List<RectF> {
+        val cols = 3
+        val rows = Math.ceil(menuItems.size / 3.0).toInt()
+        val top = h * 0.10f
+        val bottom = h - 2 * pad
+        val gap = pad * 0.7f
+        val availW = w - 2f * pad
+        val availH = bottom - top
+        var tile = minOf((availW - (cols - 1) * gap) / cols, (availH - (rows - 1) * gap) / rows)
+        if (tile <= 0) tile = 1f
+        val gridW = cols * tile + (cols - 1) * gap
+        val gridH = rows * tile + (rows - 1) * gap
+        val ox = pad + (availW - gridW) / 2f
+        val oy = top + (availH - gridH) / 2f
+        val out = ArrayList<RectF>()
+        for (k in menuItems.indices) {
+            val c = k % cols
+            val r = k / cols
+            val x = ox + c * (tile + gap)
+            val y = oy + r * (tile + gap)
+            out.add(RectF(x, y, x + tile, y + tile))
+        }
+        return out
+    }
+
+    private fun appIcon(): Bitmap? {
+        if (appLogo == null) {
+            try {
+                val resId = resources.getIdentifier("ic_launcher", "mipmap", packageName)
+                if (resId != 0) appLogo = BitmapFactory.decodeResource(resources, resId)
+            } catch (e: Exception) {}
+        }
+        return appLogo
+    }
+
+    private fun drawAppHeader(canvas: Canvas, w: Float, h: Float) {
+        val s = h * 0.038f
+        val x = w * 0.03f
+        val y = h * 0.018f
+        appIcon()?.let {
+            canvas.drawBitmap(it, null, RectF(x, y, x + s, y + s), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        canvas.drawText("Purrin Phone Tester", x + s + w * 0.02f, y + s * 0.74f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#C9D1D9"); textSize = s * 0.52f
+                typeface = Typeface.DEFAULT_BOLD
+            })
+    }
+
+    // ---------- VIBRATION TEST ----------
+    private fun startVibration() {
+        stopVibration()
+        try {
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+            val pattern = longArrayOf(0, 500, 200, 500, 200, 500, 200, 500)
+            if (Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                v.vibrate(pattern, 0)
+            }
+            vibActive = true
+        } catch (e: Exception) { vibActive = false }
+        invalidateView()
+    }
+
+    private fun stopVibration() {
+        vibActive = false
+        try { (getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)?.cancel() } catch (e: Exception) {}
+    }
+
+    // ---------- FLASHLIGHT TEST ----------
+    private fun setFlash(on: Boolean) {
+        if (on) {
+            if (flashOn) return
+            try {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 200)
+                    return
+                }
+                val cm = getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager ?: return
+                var torchId = -1
+                for (id in cm.cameraIdList) {
+                    val ch = cm.getCameraCharacteristics(id)
+                    val fl = ch.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) ?: false
+                    if (fl) { torchId = id; break }
+                }
+                if (torchId == -1) { flashOn = false; invalidateView(); return }
+                val cam = android.hardware.Camera.open(torchId)
+                val p = cam.parameters
+                if (p.flashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_TORCH)) {
+                    p.flashMode = android.hardware.Camera.Parameters.FLASH_MODE_TORCH
+                    cam.parameters = p
+                }
+                flashCam = cam
+                flashOn = true
+            } catch (e: Exception) { Log.e("DT", "Flash", e); flashOn = false }
+            invalidateView()
+        } else {
+            stopFlash()
+        }
+    }
+
+    private fun stopFlash() {
+        flashOn = false
+        try { flashCam?.release(); flashCam = null } catch (e: Exception) {}
+    }
+
+    // ---------- CHARGER TEST ----------
+    private fun readCharger() {
+        try {
+            val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val stat = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val status = stat?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            chgStatus = when (status) {
+                BatteryManager.BATTERY_STATUS_CHARGING -> "CHARGING"
+                BatteryManager.BATTERY_STATUS_DISCHARGING -> "DISCHARGING"
+                BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "NOT CHARGING"
+                BatteryManager.BATTERY_STATUS_FULL -> "FULL"
+                else -> "UNKNOWN"
+            }
+            val plugged = stat?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+            chgPlugged = when (plugged) {
+                BatteryManager.BATTERY_PLUGGED_AC -> "AC / Wall"
+                BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+                BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless"
+                else -> "None"
+            }
+            val volt = stat?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+            chgVoltage = if (volt > 0) "${volt} mV" else "n/a"
+            val microA = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW, 0) ?: 0
+            chgCurrent = if (microA != 0) "${microA / 1000f} mA" else "n/a"
+            if (volt > 0 && microA != 0) {
+                val watts = (volt * microA) * 1e-9
+                chgWatts = String.format("%.2f W", watts)
+            } else {
+                chgWatts = "n/a"
+            }
+            val health = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_HEALTH, -1) ?: -1
+            chgHealth = when (health) {
+                2 -> "GOOD"
+                3 -> "OVERHEAT"
+                4 -> "DEAD"
+                5 -> "OVERVOLTAGE"
+                6 -> "COLD"
+                else -> "not reported"
+            }
+        } catch (e: Exception) {
+            chgStatus = "ERROR"; chgVoltage = "n/a"; chgCurrent = "n/a"
+            chgWatts = "n/a"; chgHealth = "n/a"; chgPlugged = "n/a"
+        }
+        invalidateView()
+    }
+
+    // ---------- EXTRA DEVICE INFO ----------
+    private fun collectExtraInfo() {
+        try { infoModel = (Build.MANUFACTURER + " " + Build.MODEL).trim() } catch (e: Exception) { infoModel = "--" }
+        try { infoAndroid = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})" } catch (e: Exception) { infoAndroid = "--" }
+        try {
+            val dm = DisplayMetrics()
+            (getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay?.getRealMetrics(dm)
+            infoRes = "${dm.widthPixels} x ${dm.heightPixels}"
+        } catch (e: Exception) {
+            try {
+                val dm = resources.displayMetrics
+                infoRes = "${dm.widthPixels} x ${dm.heightPixels}"
+            } catch (e2: Exception) { infoRes = "--" }
+        }
     }
 
     fun playSpeaker(top: Boolean) {
@@ -478,6 +893,8 @@ class MainActivity : AppCompatActivity() {
         stopSpeaker()
         stopMic()
         stopBrightness()
+        stopVibration()
+        stopFlash()
         closeCamera()
     }
 
@@ -485,6 +902,8 @@ class MainActivity : AppCompatActivity() {
         try { stopSpeaker() } catch (e: Exception) {}
         try { stopMic() } catch (e: Exception) {}
         try { stopBrightness() } catch (e: Exception) {}
+        try { stopVibration() } catch (e: Exception) {}
+        try { stopFlash() } catch (e: Exception) {}
         try { closeCamera() } catch (e: Exception) {}
         super.onDestroy()
     }
@@ -494,6 +913,8 @@ class MainActivity : AppCompatActivity() {
             stopSpeaker()
             if (selectedTest == 9) stopMic()
             stopBrightness()
+            stopVibration()
+            stopFlash()
             selectedTest = 0
             drawPaths.clear()
             showBackBtn = false
@@ -726,6 +1147,11 @@ class MainActivity : AppCompatActivity() {
                 val dy = e.y - btnY
                 val dist = kotlin.math.sqrt(dx * dx + dy * dy)
                 if (dist < btnR * 2 && e.action == MotionEvent.ACTION_DOWN) {
+                    stopSpeaker()
+                    if (selectedTest == 9) stopMic()
+                    stopBrightness()
+                    stopVibration()
+                    stopFlash()
                     selectedTest = 0
                     drawPaths.clear()
                     showBackBtn = false
@@ -737,33 +1163,31 @@ class MainActivity : AppCompatActivity() {
 
             when (selectedTest) {
                 0 -> {
-                    val btns = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
-                    var y = h * 0.13f
-                    val bh = h * 0.058f
-                    for (i in btns) {
-                        val r = RectF(pad, y, w - pad, y + bh)
-                        if (r.contains(e.x, e.y)) {
-                            selectedTest = i
-                            // Stop any lingering test resources before switching
-                            stopSpeaker()
-                            if (i != 9) stopMic()
-                            if (i != 10) stopBrightness()
-                            if (i != 7) closeCamera()
-                            drawPaths.clear()
-                            showBackBtn = i != 4
-                            if (i == 6) startGps()
-                            if (i == 7) openCamera(0)
-                            if (i == 8) checkCellular()
-                            if (i == 9) startMic()
-                            if (i == 10) startBrightness()
-                            if (i == 11) {
-                                refreshImei()
-                                lockVolume()
+                    if (e.action == MotionEvent.ACTION_DOWN) {
+                        val rects = menuRects(w, h, pad)
+                        for ((k, r) in rects.withIndex()) {
+                            if (r.contains(e.x, e.y)) {
+                                val i = menuItems[k].id
+                                selectedTest = i
+                                stopSpeaker()
+                                if (i != 9) stopMic()
+                                if (i != 10) stopBrightness()
+                                if (i != 7) closeCamera()
+                                if (i != 12) stopVibration()
+                                if (i != 13) stopFlash()
+                                drawPaths.clear()
+                                showBackBtn = i != 4
+                                if (i == 6) startGps()
+                                if (i == 7) openCamera(0)
+                                if (i == 8) checkCellular()
+                                if (i == 9) startMic()
+                                if (i == 10) startBrightness()
+                                if (i == 11) { collectExtraInfo(); refreshImei(); lockVolume() }
+                                if (i == 14) readCharger()
+                                invalidateView()
+                                return true
                             }
-                            invalidateView()
-                            return true
                         }
-                        y += bh + h * 0.01f
                     }
                 }
                 1 -> {
@@ -823,15 +1247,47 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 7 -> {
-                    if (e.action == MotionEvent.ACTION_DOWN && cameraNames.isNotEmpty()) {
-                        selectedCam = (selectedCam + 1) % cameraNames.size
-                        openCamera(selectedCam)
+                    if (e.action == MotionEvent.ACTION_DOWN) {
+                        val btns = camBtns(w, h)
+                        val ts = w * 0.12f
+                        val tx = w - ts - w * 0.03f
+                        val ty = h * 0.10f
+                        if (thumb != null && RectF(tx, ty, tx + ts, ty + ts).contains(e.x, e.y)) {
+                            deleteCapture(); invalidateView(); return true
+                        }
+                        if (btns["back"]!!.contains(e.x, e.y)) camToggleFrontBack()
+                        else if (btns["lens"]!!.contains(e.x, e.y)) camNextLens()
+                        else if (btns["res"]!!.contains(e.x, e.y)) camCycleRes()
+                        else if (btns["focus"]!!.contains(e.x, e.y)) camCycleFocus()
+                        else if (btns["flash"]!!.contains(e.x, e.y)) camCycleFlash()
+                        else if (btns["zminus"]!!.contains(e.x, e.y)) camZoom(-1)
+                        else if (btns["zplus"]!!.contains(e.x, e.y)) camZoom(1)
+                        else if (btns["shutter"]!!.contains(e.x, e.y)) camCapture()
+                        else if (e.y < h * 0.55f) camTapFocus(e.x, e.y)
                     }
                     return true
                 }
                 10 -> {
                     if (e.action == MotionEvent.ACTION_DOWN) {
                         startBrightness()
+                    }
+                    return true
+                }
+                12 -> {
+                    if (e.action == MotionEvent.ACTION_DOWN) {
+                        if (vibActive) stopVibration() else startVibration()
+                    }
+                    return true
+                }
+                13 -> {
+                    if (e.action == MotionEvent.ACTION_DOWN) {
+                        setFlash(!flashOn)
+                    }
+                    return true
+                }
+                14 -> {
+                    if (e.action == MotionEvent.ACTION_DOWN) {
+                        readCharger()
                     }
                     return true
                 }
@@ -881,24 +1337,37 @@ class MainActivity : AppCompatActivity() {
             }
 
             if (selectedTest == 7) {
-                canvas.drawColor(Color.TRANSPARENT)
-                val name = if (selectedCam < cameraNames.size) cameraNames[selectedCam] else "Cam $selectedCam"
-                canvas.drawText("CAM: $name (${selectedCam + 1}/$cameraCount)", w / 2, 45f,
+                canvas.drawColor(Color.parseColor("#0D1117"))
+                drawAppHeader(canvas, w, h)
+                val list = currentList()
+                val facingName = if (curFacing == 1) "FRONT" else "REAR"
+                val name = if (list.isNotEmpty()) "Cam ${curCamIdx + 1}/${list.size}" else "CAM"
+                canvas.drawText("CAMERA   $facingName   $name", w / 2, h * 0.55f,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.WHITE; textSize = w * 0.032f
+                        color = Color.WHITE; textSize = w * 0.03f
                         textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         setShadowLayer(4f, 1f, 1f, Color.BLACK)
                     })
+                // captured thumbnail (top-right)
+                val ts = w * 0.12f
+                val tx = w - ts - w * 0.03f
+                val ty = h * 0.10f
+                if (thumb != null) {
+                    canvas.drawRect(tx, ty, tx + ts, ty + ts, Paint().apply { color = Color.parseColor("#222222") })
+                    thumb?.let { canvas.drawBitmap(it, null, RectF(tx + 2f, ty + 2f, tx + ts - 2f, ty + ts - 2f), Paint(Paint.FILTER_BITMAP_FLAG)) }
+                    canvas.drawText("TAP=DEL", tx + ts / 2f, ty + ts + h * 0.02f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.022f; textAlign = Paint.Align.CENTER })
+                } else {
+                    canvas.drawText("TAP PREVIEW = FOCUS", w / 2f, h * 0.575f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.022f; textAlign = Paint.Align.CENTER })
+                }
+                drawCamControls(canvas, w, h)
                 drawBackButton(canvas, w, h)
                 return
             }
 
             canvas.drawColor(Color.parseColor("#0D1117"))
-            canvas.drawText("PURRIN PHONE TESTER", w / 2, h * 0.05f,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE; textSize = w * 0.048f
-                    textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
-                })
+            drawAppHeader(canvas, w, h)
             // Factory reset button (bottom right)
             val frX2 = w - 30f
             val frY2 = h - 30f
@@ -925,35 +1394,22 @@ class MainActivity : AppCompatActivity() {
 
             when (selectedTest) {
                 0 -> {
-                    var y = h * 0.13f
-                    val bh = h * 0.058f
-                    val items = listOf(
-                        Pair("DRAW / TOUCH TEST", Color.parseColor("#58A6FF")),
-                        Pair("SPEAKER (TOP + BOTTOM)", Color.parseColor("#4CAF50")),
-                        Pair("WIFI / BT / MAC", Color.parseColor("#FF9800")),
-                        Pair("DISPLAY (FULLSCREEN)", Color.parseColor("#E040FB")),
-                        Pair("BUTTONS TEST", Color.parseColor("#F44336")),
-                        Pair("GPS TEST", Color.parseColor("#00BCD4")),
-                        Pair("CAMERA (LIVE)", Color.parseColor("#FF5722")),
-                        Pair("CELLULAR (DATA + SIGNAL)", Color.parseColor("#AB47BC")),
-                        Pair("MICROPHONE TEST", Color.parseColor("#00E676")),
-                        Pair("BRIGHTNESS TEST", Color.parseColor("#FFD700")),
-                        Pair("DEVICE INFO + IMEI", Color.parseColor("#00BCD4"))
-                    )
-
-                    for ((label, btnColor) in items) {
-                        canvas.drawRoundRect(pad, y, w - pad, y + bh, 10f, 10f,
-                            Paint().apply { color = Color.parseColor("#161B22") })
-                        canvas.drawRoundRect(pad, y, w - pad, y + bh, 10f, 10f,
+                    val rects = menuRects(w, h, pad)
+                    for ((k, r) in rects.withIndex()) {
+                        val it = menuItems[k]
+                        canvas.drawRoundRect(r, 16f, 16f, Paint().apply { color = Color.parseColor("#151A21") })
+                        canvas.drawRoundRect(r, 16f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.STROKE; strokeWidth = 2.5f; color = it.color
+                        })
+                        canvas.drawText(it.icon, r.centerX(), r.centerY() - r.height() * 0.06f,
                             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                style = Paint.Style.STROKE; strokeWidth = 2f; color = btnColor
+                                textSize = r.height() * 0.42f; textAlign = Paint.Align.CENTER
                             })
-                        canvas.drawText(label, w / 2, y + bh * 0.62f,
+                        canvas.drawText(it.label, r.centerX(), r.bottom - r.height() * 0.13f,
                             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = btnColor; textSize = w * 0.03f
+                                color = it.color; textSize = r.height() * 0.105f
                                 textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                             })
-                        y += bh + h * 0.01f
                     }
                 }
                 1 -> {
@@ -1166,34 +1622,40 @@ class MainActivity : AppCompatActivity() {
                     drawBackButton(canvas, w, h)
                 }
                 11 -> {
-                    canvas.drawText("DEVICE INFO", w / 2, h * 0.08f,
+                    canvas.drawText("DEVICE INFO", w / 2, h * 0.065f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#00BCD4"); textSize = w * 0.042f
+                            color = Color.parseColor("#00BCD4"); textSize = w * 0.04f
                             textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         })
-                    canvas.drawText("CPU: $infoCpu", pad, h * 0.15f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
-                    canvas.drawText("RAM: $infoRam", pad, h * 0.21f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
-                    canvas.drawText("Storage: $infoStorage", pad, h * 0.27f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
-                    canvas.drawText("Operator: $operatorText", pad, h * 0.33f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
-                    canvas.drawText("SIM: $simStateText  ($simCountText)", pad, h * 0.39f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
+                    canvas.drawText("Model: $infoModel", pad, h * 0.13f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.025f })
+                    canvas.drawText("Android: $infoAndroid", pad, h * 0.18f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.025f })
+                    canvas.drawText("CPU: $infoCpu", pad, h * 0.23f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.025f })
+                    canvas.drawText("RAM: $infoRam", pad, h * 0.28f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.025f })
+                    canvas.drawText("Storage: $infoStorage", pad, h * 0.33f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.025f })
+                    canvas.drawText("Display: $infoRes", pad, h * 0.38f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.025f })
+                    canvas.drawText("Operator: $operatorText", pad, h * 0.43f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.025f })
+                    canvas.drawText("SIM: $simStateText  ($simCountText)", pad, h * 0.48f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.025f })
                     val permC = if (permPhone == "YES") Color.parseColor("#4CAF50") else Color.parseColor("#F44336")
-                    canvas.drawText("Phone permission: $permPhone", pad, h * 0.45f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = permC; textSize = w * 0.026f; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText("Phone permission: $permPhone", pad, h * 0.53f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = permC; textSize = w * 0.025f; typeface = Typeface.DEFAULT_BOLD })
                     val imeiC = if (infoImei == "N/A") Color.parseColor("#F44336") else Color.parseColor("#58A6FF")
-                    canvas.drawText("IMEI: $infoImei", pad, h * 0.53f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = imeiC; textSize = w * 0.034f; typeface = Typeface.DEFAULT_BOLD })
-                    if (imeiDiag.isNotEmpty()) canvas.drawText(imeiDiag, pad, h * 0.60f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.026f; typeface = Typeface.DEFAULT_BOLD })
-                    if (imeiDiag2.isNotEmpty()) canvas.drawText(imeiDiag2, pad, h * 0.64f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.026f; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText("IMEI: $infoImei", pad, h * 0.60f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = imeiC; textSize = w * 0.032f; typeface = Typeface.DEFAULT_BOLD })
+                    if (imeiDiag.isNotEmpty()) canvas.drawText(imeiDiag, pad, h * 0.66f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.024f; typeface = Typeface.DEFAULT_BOLD })
+                    if (imeiDiag2.isNotEmpty()) canvas.drawText(imeiDiag2, pad, h * 0.705f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.024f; typeface = Typeface.DEFAULT_BOLD })
                     // Barcode (simple line pattern from IMEI digits)
-                    val barY = h * 0.70f
-                    val barH = h * 0.08f
+                    val barY = h * 0.76f
+                    val barH = h * 0.06f
                     var bx = pad
                     val imeiStr = infoImei.replace("N/A", "000000000000000")
                     for (c in imeiStr) {
@@ -1209,6 +1671,49 @@ class MainActivity : AppCompatActivity() {
                             color = Color.parseColor("#C9D1D9"); textSize = w * 0.024f
                             textAlign = Paint.Align.CENTER
                         })
+                    drawBackButton(canvas, w, h)
+                }
+                12 -> {
+                    canvas.drawText("VIBRATION TEST", w / 2, h * 0.18f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#64B5F6"); textSize = w * 0.042f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    val vCol = if (vibActive) Color.parseColor("#4CAF50") else Color.parseColor("#C9D1D9")
+                    canvas.drawText(if (vibActive) "VIBRATING..." else "READY", w / 2, h * 0.4f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = vCol; textSize = w * 0.04f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawCircle(w / 2f, h * 0.6f, w * 0.14f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (vibActive) Color.parseColor("#4CAF50") else Color.parseColor("#30363D") })
+                    canvas.drawText(if (vibActive) "TAP TO STOP" else "TAP TO VIBRATE", w / 2f, h * 0.6f + w * 0.14f + w * 0.05f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.03f; textAlign = Paint.Align.CENTER })
+                    drawBackButton(canvas, w, h)
+                }
+                13 -> {
+                    canvas.drawText("FLASHLIGHT TEST", w / 2, h * 0.18f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFC107"); textSize = w * 0.042f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText(if (flashOn) "\uD83D\uDD26 ON" else "\uD83D\uDD26 OFF", w / 2, h * 0.4f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (flashOn) Color.parseColor("#FFC107") else Color.parseColor("#C9D1D9"); textSize = w * 0.06f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawCircle(w / 2f, h * 0.62f, w * 0.14f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (flashOn) Color.parseColor("#FFC107") else Color.parseColor("#30363D") })
+                    canvas.drawText(if (flashOn) "TAP TO TURN OFF" else "TAP TO TURN ON", w / 2f, h * 0.62f + w * 0.14f + w * 0.05f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.03f; textAlign = Paint.Align.CENTER })
+                    drawBackButton(canvas, w, h)
+                }
+                14 -> {
+                    canvas.drawText("CHARGER TEST", w / 2, h * 0.08f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#26A69A"); textSize = w * 0.042f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    val stCol = if (chgStatus == "CHARGING" || chgStatus == "FULL") Color.parseColor("#4CAF50") else Color.parseColor("#FF9800")
+                    canvas.drawText("Status: $chgStatus", pad, h * 0.16f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = stCol; textSize = w * 0.03f; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText("Source: $chgPlugged", pad, h * 0.23f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
+                    canvas.drawText("Voltage: $chgVoltage", pad, h * 0.30f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
+                    canvas.drawText("Current: $chgCurrent", pad, h * 0.37f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
+                    canvas.drawText("Power: $chgWatts", pad, h * 0.44f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#26A69A"); textSize = w * 0.034f; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText("Battery health: $chgHealth", pad, h * 0.52f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
+                    canvas.drawText("TAP ANYWHERE TO REFRESH", w / 2, h * 0.85f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.026f; textAlign = Paint.Align.CENTER })
                     drawBackButton(canvas, w, h)
                 }
                 6 -> {
