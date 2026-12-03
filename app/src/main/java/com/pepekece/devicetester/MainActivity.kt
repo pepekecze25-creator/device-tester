@@ -75,11 +75,11 @@ class MainActivity : AppCompatActivity() {
     private var brightnessActive = false
     private var brightnessValue = 1f
     private var brightnessDirection = -1
+    private var brightnessOriginal = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     private var brightnessRunnable: Runnable? = null
     private var speakerOn = false
     private var speakerChannel = false
     private var speakerLoop: Runnable? = null
-    private var melodyThread: Thread? = null
     private var volumeLocked = false
     private var hasSpen = false
     private var spenPressure = 0f
@@ -93,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     private var simCountText = "--"
     private var operatorText = "--"
     private var imeiDiag = ""
+    private var imeiDiag2 = ""
     private var isMoving = false
     private var gpsAdvice = ""
 
@@ -206,10 +207,12 @@ class MainActivity : AppCompatActivity() {
         }
         if (found.isNotEmpty()) {
             infoImei = found
-            imeiDiag = method
+            imeiDiag = "via $method"
+            imeiDiag2 = ""
         } else {
             infoImei = "N/A"
-            imeiDiag = "not exposed (perm=$permPhone sim=$sim)"
+            imeiDiag = "This phone blocks IMEI from apps"
+            imeiDiag2 = "Dial *#06# or Settings > About phone"
         }
         invalidateView()
     }
@@ -408,71 +411,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun playSpeaker(top: Boolean) {
-        if (speakerOn && speakerChannel == top) { stopSpeaker(); return }
+        // Short, clearly audible tone on the selected channel, then auto-stops
         stopSpeaker()
         speakerOn = true
         speakerChannel = top
         if (top) { speakerTop = true; speakerBottom = false } else { speakerBottom = true; speakerTop = false }
         invalidateView()
-        val rate = 44100
-        // Recognizable test melody (Ode to Joy intro)
-        val notes = floatArrayOf(
-            329.63f, 329.63f, 349.23f, 392.00f,
-            392.00f, 349.23f, 329.63f, 293.66f,
-            261.63f, 261.63f, 293.66f, 329.63f,
-            329.63f, 293.66f, 293.66f
-        )
-        val noteMs = 260
-        val spn = (rate * noteMs / 1000)
-        val pcm = ShortArray(notes.size * spn)
-        var idx = 0
-        for (freq in notes) {
-            val fade = spn / 6
-            for (i in 0 until spn) {
-                val t = i.toDouble() / rate
-                var amp = 0.4 * Math.sin(2.0 * Math.PI * freq * t)
-                if (i < fade) amp *= i.toDouble() / fade
-                if (i > spn - fade) amp *= (spn - i).toDouble() / fade
-                pcm[idx + i] = (amp * 32767).toInt().toShort()
-            }
-            idx += spn
-        }
-        melodyThread = Thread {
-            var track: android.media.AudioTrack? = null
-            try {
-                val usage = if (top) android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION
-                            else android.media.AudioAttributes.USAGE_MEDIA
-                val attrs = android.media.AudioAttributes.Builder()
-                    .setUsage(usage)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-                val fmt = android.media.AudioFormat.Builder()
-                    .setSampleRate(rate)
-                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-                val minBuf = android.media.AudioTrack.getMinBufferSize(rate, android.media.AudioFormat.CHANNEL_OUT_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
-                track = android.media.AudioTrack.Builder()
-                    .setAudioAttributes(attrs)
-                    .setAudioFormat(fmt)
-                    .setBufferSizeInBytes(maxOf(minBuf, pcm.size * 2))
-                    .setTransferMode(android.media.AudioTrack.MODE_STREAM)
-                    .build()
-                track.play()
-                while (speakerOn) {
-                    var pos = 0
-                    while (pos < pcm.size && speakerOn) {
-                        val chunk = minOf(4096, pcm.size - pos)
-                        track.write(pcm, pos, chunk)
-                        pos += chunk
-                    }
+        try {
+            val stream = if (top) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+            toneGen = ToneGenerator(stream, 100)
+            toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 1200)
+            val channel = top
+            viewRef?.postDelayed({
+                try { toneGen?.stopTone(); toneGen?.release() } catch (e: Exception) {}
+                toneGen = null
+                if (speakerChannel == channel && speakerOn) {
+                    speakerOn = false
+                    speakerTop = false
+                    speakerBottom = false
+                    invalidateView()
                 }
-            } catch (e: Exception) { Log.e("DT", "melody", e) } finally {
-                try { track?.stop() } catch (e: Exception) {}
-                try { track?.release() } catch (e: Exception) {}
-            }
+            }, 1300)
+        } catch (e: Exception) {
+            try { toneGen?.release() } catch (x: Exception) {}
+            toneGen = null
+            speakerOn = false
+            speakerTop = false
+            speakerBottom = false
+            invalidateView()
         }
-        melodyThread?.start()
     }
 
     private fun stopSpeaker() {
@@ -649,7 +616,13 @@ class MainActivity : AppCompatActivity() {
         brightnessRunnable = null
         brightnessValue = 1f
         brightnessDirection = -1
-        // Restore the user's normal system brightness (remove the override)
+        // Restore the brightness that was there before the test started
+        try {
+            val p = window.attributes
+            p.screenBrightness = brightnessOriginal
+            window.attributes = p
+        } catch (e: Exception) {}
+        // Belt and suspenders: also clear any override so the system value shows
         try {
             val p = window.attributes
             p.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
@@ -664,13 +637,16 @@ class MainActivity : AppCompatActivity() {
             stopBrightness()
             return
         }
+        // Remember current brightness so we can restore it exactly on stop
+        try { brightnessOriginal = window.attributes.screenBrightness }
+        catch (e: Exception) { brightnessOriginal = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         brightnessActive = true
         brightnessValue = 1f
         brightnessDirection = -1
         val runnable = object : Runnable {
             var count = 0
             override fun run() {
-                if (!brightnessActive) return
+                if (!brightnessActive) { stopBrightness(); return }
                 brightnessValue += brightnessDirection * 0.02f
                 if (brightnessValue <= 0f) { brightnessValue = 0f; brightnessDirection = 1 }
                 if (brightnessValue >= 1f) { brightnessValue = 1f; brightnessDirection = -1 }
@@ -1211,10 +1187,12 @@ class MainActivity : AppCompatActivity() {
                     val imeiC = if (infoImei == "N/A") Color.parseColor("#F44336") else Color.parseColor("#58A6FF")
                     canvas.drawText("IMEI: $infoImei", pad, h * 0.53f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = imeiC; textSize = w * 0.034f; typeface = Typeface.DEFAULT_BOLD })
-                    if (imeiDiag.isNotEmpty()) canvas.drawText(if (imeiDiag.startsWith("get") || imeiDiag.startsWith("not")) "($imeiDiag)" else imeiDiag, pad, h * 0.59f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.024f })
+                    if (imeiDiag.isNotEmpty()) canvas.drawText(imeiDiag, pad, h * 0.60f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.026f; typeface = Typeface.DEFAULT_BOLD })
+                    if (imeiDiag2.isNotEmpty()) canvas.drawText(imeiDiag2, pad, h * 0.64f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.026f; typeface = Typeface.DEFAULT_BOLD })
                     // Barcode (simple line pattern from IMEI digits)
-                    val barY = h * 0.66f
+                    val barY = h * 0.70f
                     val barH = h * 0.08f
                     var bx = pad
                     val imeiStr = infoImei.replace("N/A", "000000000000000")
