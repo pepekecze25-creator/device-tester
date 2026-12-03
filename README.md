@@ -2,6 +2,8 @@
 
 All-in-one Android phone diagnostic app. Test every component of your phone in one place.
 
+> Made with the help of a local AI (Qwen3.8).
+
 ## Tests Included
 
 | Test | What it checks |
