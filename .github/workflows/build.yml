@@ -65,29 +65,29 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Purrin-Phone-Tester.apk
-          tag_name: v2.5
-          name: "Device Tester v2.5"
+          tag_name: v3.0
+          name: "Purrin Phone Tester v3.0"
           body: |
-            ## Device Tester v2.5
+            ## Purrin Phone Tester v3.0
 
-            All-in-one Android device diagnostic.
+            A 100% local, privacy-friendly Android hardware & device diagnostic. No ads, no accounts, no network, no data leaves the phone.
 
-            ### What's new in v2.5:
-            - Brightness test now reliably stops and restores your brightness
-            - Speaker test plays a short, clear tone (earpiece / bottom)
-            - IMEI screen shows a helpful hint when the ROM blocks it
+            ### What's new in v3.0
+            - New icon-tile menu (square buttons, app logo header on every screen)
+            - Full camera rework: bounded preview (not stretched across the screen), Front/Back + lens switch, per-camera zoom, tap-to-focus, focus mode, flash (Off/On/Torch), and a live resolution (MP) switcher that reads the phone's real main-sensor sizes
+            - Camera capture is automatically deleted when you leave the camera (only a small thumbnail shows while you are on it)
+            - New tests: Vibration, Flashlight, Charger (status, voltage mV, current mA, power W, source)
+            - Device Info now shows Model (e.g. S22 Ultra), Android version + API, display resolution, plus CPU/RAM/storage/IMEI/operator
+            - Speaker tone + sensitive mic level meter + drawing multi-touch
 
-            ### Tests:
-            - TOUCH, SPEAKER, WIFI/BT/MAC, CELLULAR, DISPLAY, BUTTONS,
-              GPS, CAMERA, MICROPHONE, BRIGHTNESS, DEVICE INFO + IMEI
+            ### All tests
+            Speaker, Microphone, Drawing/Touch, Numbers, Cellular, GPS, Camera, Brightness, Device Info, Vibration, Flashlight, Charger
 
-            ### Features:
-            - 100% brightness on open
-            - Screen stays on
-            - Fullscreen
+            ### Privacy
+            Everything runs on-device. Camera capture is deleted on exit. No telemetry, no analytics, no ad SDK.
 
             ---
-            Made with the help of a local AI (Qwen3.8).
+            Made with AI, on a local server.
           draft: false
           prerelease: false
         env:
