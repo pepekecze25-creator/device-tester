@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.*
-import android.hardware.camera2.*
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -72,7 +71,6 @@ class MainActivity : AppCompatActivity() {
     private var cellStrength = 0
     private var viewRef: TestView? = null
     private var textureView: TextureView? = null
-    private var cameraDevice: CameraDevice? = null
     private var backgroundThread: HandlerThread? = null
     private var backgroundHandler: Handler? = null
     private var lastTapTime = 0L
@@ -428,9 +426,9 @@ class MainActivity : AppCompatActivity() {
                 camResSizes = sizes.take(6).map { it.width to it.height }
                 if (camResSizes.isEmpty()) camResSizes = listOf(1920 to 1080)
                 if (camResIdx >= camResSizes.size) camResIdx = 0
-                p.pictureSize = android.hardware.Camera.Size(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
+                p.setPictureSize(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
                 val ps = p.supportedPreviewSizes.sortedByDescending { it.width.toLong() * it.height.toLong() }
-                if (ps.isNotEmpty()) p.previewSize = ps[0]
+                if (ps.isNotEmpty()) p.setPreviewSize(ps[0].width, ps[0].height)
                 val fmodes = p.focusModes
                 if (fmodes.contains(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
                     p.focusMode = android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE; camFocus = "CONTINUOUS"
@@ -476,7 +474,6 @@ class MainActivity : AppCompatActivity() {
 
     fun closeCamera() {
         try { cam?.release(); cam = null } catch (e: Exception) {}
-        try { cameraDevice?.close(); cameraDevice = null } catch (e: Exception) {}
         try { backgroundThread?.quitSafely(); backgroundThread = null } catch (e: Exception) {}
         backgroundHandler = null
         deleteCapture()
@@ -509,7 +506,7 @@ class MainActivity : AppCompatActivity() {
         camResIdx = (camResIdx + 1) % camResSizes.size
         try {
             val p = cam?.parameters ?: return
-            p.pictureSize = android.hardware.Camera.Size(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
+            p.setPictureSize(camResSizes[camResIdx].first, camResSizes[camResIdx].second)
             cam?.parameters = p
         } catch (e: Exception) {}
         invalidateView()
