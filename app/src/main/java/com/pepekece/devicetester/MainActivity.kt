@@ -79,6 +79,7 @@ class MainActivity : AppCompatActivity() {
     private var speakerOn = false
     private var speakerChannel = false
     private var speakerLoop: Runnable? = null
+    private var melodyThread: Thread? = null
     private var volumeLocked = false
     private var hasSpen = false
     private var spenPressure = 0f
@@ -368,23 +369,66 @@ class MainActivity : AppCompatActivity() {
         speakerOn = true
         speakerChannel = top
         if (top) { speakerTop = true; speakerBottom = false } else { speakerBottom = true; speakerTop = false }
-        try {
-            val stream = if (top) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
-            toneGen = ToneGenerator(stream, 100)
-            val loop = object : Runnable {
-                override fun run() {
-                    if (!speakerOn) { try { toneGen?.stopTone() } catch (e: Exception) {}; return }
-                    try { toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 900) } catch (e: Exception) {}
-                    invalidateView()
-                    viewRef?.postDelayed(this, 950)
-                }
-            }
-            speakerLoop = loop
-            viewRef?.postDelayed(loop, 0)
-        } catch (e: Exception) {
-            stopSpeaker()
-        }
         invalidateView()
+        val rate = 44100
+        // Recognizable test melody (Ode to Joy intro)
+        val notes = floatArrayOf(
+            329.63f, 329.63f, 349.23f, 392.00f,
+            392.00f, 349.23f, 329.63f, 293.66f,
+            261.63f, 261.63f, 293.66f, 329.63f,
+            329.63f, 293.66f, 293.66f
+        )
+        val noteMs = 260
+        val spn = (rate * noteMs / 1000)
+        val pcm = ShortArray(notes.size * spn)
+        var idx = 0
+        for (freq in notes) {
+            val fade = spn / 6
+            for (i in 0 until spn) {
+                val t = i.toDouble() / rate
+                var amp = 0.4 * Math.sin(2.0 * Math.PI * freq * t)
+                if (i < fade) amp *= i.toDouble() / fade
+                if (i > spn - fade) amp *= (spn - i).toDouble() / fade
+                pcm[idx + i] = (amp * 32767).toInt().toShort()
+            }
+            idx += spn
+        }
+        melodyThread = Thread {
+            var track: android.media.AudioTrack? = null
+            try {
+                val usage = if (top) android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION
+                            else android.media.AudioAttributes.USAGE_MEDIA
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(usage)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val fmt = android.media.AudioFormat.Builder()
+                    .setSampleRate(rate)
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+                val minBuf = android.media.AudioTrack.getMinBufferSize(rate, android.media.AudioFormat.CHANNEL_OUT_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                track = android.media.AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(fmt)
+                    .setBufferSizeInBytes(maxOf(minBuf, pcm.size * 2))
+                    .setTransferMode(android.media.AudioTrack.MODE_STREAM)
+                    .build()
+                track.play()
+                while (speakerOn) {
+                    var pos = 0
+                    while (pos < pcm.size && speakerOn) {
+                        val chunk = minOf(4096, pcm.size - pos)
+                        track.write(pcm, pos, chunk)
+                        pos += chunk
+                    }
+                }
+            } catch (e: Exception) { Log.e("DT", "melody", e) } finally {
+                try { track?.stop() } catch (e: Exception) {}
+                try { track?.release() } catch (e: Exception) {}
+            }
+        }
+        melodyThread?.start()
     }
 
     private fun stopSpeaker() {
@@ -432,6 +476,33 @@ class MainActivity : AppCompatActivity() {
         try { stopBrightness() } catch (e: Exception) {}
         try { closeCamera() } catch (e: Exception) {}
         super.onDestroy()
+    }
+
+    override fun onBackPressed() {
+        if (selectedTest != 0) {
+            stopSpeaker()
+            if (selectedTest == 9) stopMic()
+            stopBrightness()
+            selectedTest = 0
+            drawPaths.clear()
+            showBackBtn = false
+            closeCamera()
+            invalidateView()
+            return
+        }
+        super.onBackPressed()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 100) {
+            try {
+                val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+                infoImei = tm?.imei ?: "N/A"
+            } catch (e: Exception) { infoImei = "N/A" }
+            try { checkCellular() } catch (e: Exception) {}
+            invalidateView()
+        }
     }
 
     private fun startGps() {
@@ -657,6 +728,11 @@ class MainActivity : AppCompatActivity() {
                         val r = RectF(pad, y, w - pad, y + bh)
                         if (r.contains(e.x, e.y)) {
                             selectedTest = i
+                            // Stop any lingering test resources before switching
+                            stopSpeaker()
+                            if (i != 9) stopMic()
+                            if (i != 10) stopBrightness()
+                            if (i != 7) closeCamera()
                             drawPaths.clear()
                             showBackBtn = i != 4
                             if (i == 6) startGps()
@@ -664,8 +740,10 @@ class MainActivity : AppCompatActivity() {
                             if (i == 8) checkCellular()
                             if (i == 9) startMic()
                             if (i == 10) startBrightness()
-                            if (i == 11) { /* device info - just display */ }
-                            if (i == 11) lockVolume()
+                            if (i == 11) {
+                                try { val tm2 = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager; infoImei = tm2?.imei ?: "N/A" } catch (e: Exception) { infoImei = "N/A" }
+                                lockVolume()
+                            }
                             invalidateView()
                             return true
                         }
