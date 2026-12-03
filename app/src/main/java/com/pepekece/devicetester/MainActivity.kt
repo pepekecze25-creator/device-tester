@@ -88,6 +88,11 @@ class MainActivity : AppCompatActivity() {
     private var infoRam = "--"
     private var infoStorage = "--"
     private var infoImei = "--"
+    private var permPhone = "NO"
+    private var simStateText = "--"
+    private var simCountText = "--"
+    private var operatorText = "--"
+    private var imeiDiag = ""
     private var isMoving = false
     private var gpsAdvice = ""
 
@@ -164,10 +169,51 @@ class MainActivity : AppCompatActivity() {
             val stat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
             infoStorage = "${(stat.totalBytes / 1073741824)}GB"
         } catch (e: Exception) { infoStorage = "Unknown" }
+        refreshImei()
+    }
+
+    private fun refreshImei() {
+        var granted = false
         try {
-            val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-            infoImei = tm?.imei ?: "N/A"
-        } catch (e: Exception) { infoImei = "N/A" }
+            granted = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        } catch (e: Exception) {}
+        permPhone = if (granted) "YES" else "NO"
+
+        val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        var sim = "NO_TELEPHONY"
+        var subs = 0
+        var op = ""
+        try { sim = tm?.simState?.toString() ?: "NO_TELEPHONY" } catch (e: Exception) {}
+        try { subs = tm?.simCount ?: 0 } catch (e: Exception) {}
+        try { op = tm?.networkOperatorName ?: "" } catch (e: Exception) {}
+        simStateText = sim
+        simCountText = "$subs slot(s)"
+        operatorText = if (op.isNullOrEmpty()) "--" else op
+
+        var found = ""
+        var method = ""
+        if (granted) {
+            try { val v = tm?.imei; if (!v.isNullOrEmpty()) { found = v; method = "getImei()" } } catch (e: Exception) {}
+            if (found.isEmpty()) {
+                for (sid in 0 until 2) {
+                    try { val v = tm?.getImei(sid); if (!v.isNullOrEmpty()) { found = v; method = "getImei($sid)"; break } } catch (e: Exception) {}
+                }
+            }
+            if (found.isEmpty()) {
+                try { val v = tm?.meid; if (!v.isNullOrEmpty()) { found = v; method = "getMeid()" } } catch (e: Exception) {}
+            }
+            if (found.isEmpty()) {
+                try { val v = tm?.deviceId; if (!v.isNullOrEmpty()) { found = v; method = "getDeviceId()" } } catch (e: Exception) {}
+            }
+        }
+        if (found.isNotEmpty()) {
+            infoImei = found
+            imeiDiag = method
+        } else {
+            infoImei = "N/A"
+            imeiDiag = "not exposed (perm=$permPhone sim=$sim)"
+        }
+        invalidateView()
     }
 
     private fun setupAccelerometer() {
@@ -496,12 +542,8 @@ class MainActivity : AppCompatActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 100) {
-            try {
-                val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-                infoImei = tm?.imei ?: "N/A"
-            } catch (e: Exception) { infoImei = "N/A" }
             try { checkCellular() } catch (e: Exception) {}
-            invalidateView()
+            refreshImei()
         }
     }
 
@@ -741,7 +783,7 @@ class MainActivity : AppCompatActivity() {
                             if (i == 9) startMic()
                             if (i == 10) startBrightness()
                             if (i == 11) {
-                                try { val tm2 = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager; infoImei = tm2?.imei ?: "N/A" } catch (e: Exception) { infoImei = "N/A" }
+                                refreshImei()
                                 lockVolume()
                             }
                             invalidateView()
@@ -1150,21 +1192,31 @@ class MainActivity : AppCompatActivity() {
                     drawBackButton(canvas, w, h)
                 }
                 11 -> {
-                    canvas.drawText("DEVICE INFO", w / 2, h * 0.1f,
+                    canvas.drawText("DEVICE INFO", w / 2, h * 0.08f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.parseColor("#00BCD4"); textSize = w * 0.042f
                             textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         })
-                    canvas.drawText("CPU: $infoCpu", pad, h * 0.22f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
-                    canvas.drawText("RAM: $infoRam", pad, h * 0.3f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
-                    canvas.drawText("Storage: $infoStorage", pad, h * 0.38f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
-                    canvas.drawText("IMEI: $infoImei", pad, h * 0.46f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#58A6FF"); textSize = w * 0.03f; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText("CPU: $infoCpu", pad, h * 0.15f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
+                    canvas.drawText("RAM: $infoRam", pad, h * 0.21f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
+                    canvas.drawText("Storage: $infoStorage", pad, h * 0.27f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
+                    canvas.drawText("Operator: $operatorText", pad, h * 0.33f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
+                    canvas.drawText("SIM: $simStateText  ($simCountText)", pad, h * 0.39f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
+                    val permC = if (permPhone == "YES") Color.parseColor("#4CAF50") else Color.parseColor("#F44336")
+                    canvas.drawText("Phone permission: $permPhone", pad, h * 0.45f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = permC; textSize = w * 0.026f; typeface = Typeface.DEFAULT_BOLD })
+                    val imeiC = if (infoImei == "N/A") Color.parseColor("#F44336") else Color.parseColor("#58A6FF")
+                    canvas.drawText("IMEI: $infoImei", pad, h * 0.53f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = imeiC; textSize = w * 0.034f; typeface = Typeface.DEFAULT_BOLD })
+                    if (imeiDiag.isNotEmpty()) canvas.drawText(if (imeiDiag.startsWith("get") || imeiDiag.startsWith("not")) "($imeiDiag)" else imeiDiag, pad, h * 0.59f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.024f })
                     // Barcode (simple line pattern from IMEI digits)
-                    val barY = h * 0.55f
+                    val barY = h * 0.66f
                     val barH = h * 0.08f
                     var bx = pad
                     val imeiStr = infoImei.replace("N/A", "000000000000000")
