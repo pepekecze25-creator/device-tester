@@ -401,6 +401,16 @@ class MainActivity : AppCompatActivity() {
         return ((r.first * r.second) / 1_000_000).coerceAtLeast(0)
     }
 
+    private fun camResDim(): String {
+        val r = camResSizes.getOrElse(camResIdx) { 1920 to 1080 }
+        return "${r.first}\u00d7${r.second}"
+    }
+
+    private fun camResInfo(): String {
+        val isMain = camResIdx == 0
+        return "${camResMP()}MP ${camResDim()}${if (isMain) "  (main sensor)" else ""}"
+    }
+
     private fun openCamera(index: Int) {
         stopFlash()
         closeCamera()
@@ -629,7 +639,7 @@ class MainActivity : AppCompatActivity() {
         }
         label(btns["back"]!!, if (curFacing == 1) "\u2192 BACK" else "\u2192 FRONT", "#64B5F6")
         label(btns["lens"]!!, "LENS \u25C6", "#4CAF50")
-        label(btns["res"]!!, "RES: ${camResMP()}MP", "#FF9800")
+        label(btns["res"]!!, "${camResMP()}MP $\u25c6", "#FF9800")
         label(btns["focus"]!!, "FOCUS: $camFocus", "#E040FB")
         label(btns["flash"]!!, "FLASH: $camFlashMode", "#FFC107")
         label(btns["zminus"]!!, "\u2212", "#C9D1D9")
@@ -1360,8 +1370,10 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawText("TAP=DEL", tx + ts / 2f, ty + ts + h * 0.02f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.022f; textAlign = Paint.Align.CENTER })
                 } else {
-                    canvas.drawText("TAP PREVIEW = FOCUS", w / 2f, h * 0.575f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.022f; textAlign = Paint.Align.CENTER })
+                    canvas.drawText("SENSOR: ${camResInfo()}", w / 2f, h * 0.575f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFC107"); textSize = w * 0.026f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText("TAP PREVIEW = FOCUS", w / 2f, h * 0.60f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.02f; textAlign = Paint.Align.CENTER })
                 }
                 drawCamControls(canvas, w, h)
                 drawBackButton(canvas, w, h)
