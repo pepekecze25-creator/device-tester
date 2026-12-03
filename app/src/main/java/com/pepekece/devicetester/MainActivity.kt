@@ -181,13 +181,11 @@ class MainActivity : AppCompatActivity() {
 
         val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
         var sim = "NO_TELEPHONY"
-        var subs = 0
         var op = ""
         try { sim = tm?.simState?.toString() ?: "NO_TELEPHONY" } catch (e: Exception) {}
-        try { subs = tm?.simCount ?: 0 } catch (e: Exception) {}
         try { op = tm?.networkOperatorName ?: "" } catch (e: Exception) {}
         simStateText = sim
-        simCountText = "$subs slot(s)"
+        simCountText = "--"
         operatorText = if (op.isNullOrEmpty()) "--" else op
 
         var found = ""
