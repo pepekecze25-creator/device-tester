@@ -76,6 +76,9 @@ class MainActivity : AppCompatActivity() {
     private var brightnessValue = 1f
     private var brightnessDirection = -1
     private var brightnessRunnable: Runnable? = null
+    private var speakerOn = false
+    private var speakerChannel = false
+    private var speakerLoop: Runnable? = null
     private var volumeLocked = false
     private var hasSpen = false
     private var spenPressure = 0f
@@ -360,39 +363,47 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun playSpeaker(top: Boolean) {
+        if (speakerOn && speakerChannel == top) { stopSpeaker(); return }
+        stopSpeaker()
+        speakerOn = true
+        speakerChannel = top
+        if (top) { speakerTop = true; speakerBottom = false } else { speakerBottom = true; speakerTop = false }
         try {
-            try { toneGen?.release() } catch (e: Exception) {}
             val stream = if (top) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
             toneGen = ToneGenerator(stream, 100)
-            toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 1500)
-            if (top) speakerTop = true else speakerBottom = true
-            viewRef?.postDelayed({
-                try { toneGen?.stopTone(); toneGen?.release(); toneGen = null } catch (e: Exception) {}
-                speakerTop = false; speakerBottom = false
-                invalidateView()
-            }, 1500)
-            invalidateView()
-        } catch (e: Exception) { invalidateView() }
+            val loop = object : Runnable {
+                override fun run() {
+                    if (!speakerOn) { try { toneGen?.stopTone() } catch (e: Exception) {}; return }
+                    try { toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 900) } catch (e: Exception) {}
+                    invalidateView()
+                    viewRef?.postDelayed(this, 950)
+                }
+            }
+            speakerLoop = loop
+            viewRef?.postDelayed(loop, 0)
+        } catch (e: Exception) {
+            stopSpeaker()
+        }
+        invalidateView()
+    }
+
+    private fun stopSpeaker() {
+        speakerOn = false
+        speakerLoop?.let { viewRef?.removeCallbacks(it) }
+        speakerLoop = null
+        try { toneGen?.stopTone(); toneGen?.release() } catch (e: Exception) {}
+        toneGen = null
+        speakerTop = false
+        speakerBottom = false
+        invalidateView()
     }
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             if (selectedTest != 0) {
+                stopSpeaker()
                 if (selectedTest == 9) stopMic()
-        brightnessActive = false
-        brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
-        brightnessRunnable = null
-                if (selectedTest == 10) {
-                    brightnessActive = false
-                    brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
-                    brightnessRunnable = null
-                    try {
-                        val p2 = window.attributes
-                        p2.screenBrightness = 1f
-                        window.attributes = p2
-                    } catch (e: Exception) {}
-                }
-                if (selectedTest == 10) { brightnessActive = false; try { val p = window.attributes; p.screenBrightness = 1f; window.attributes = p } catch (e: Exception) {} }
+                stopBrightness()
                 selectedTest = 0
                 drawPaths.clear()
                 showBackBtn = false
@@ -409,13 +420,18 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        try { toneGen?.stopTone(); toneGen?.release() } catch (e: Exception) {}
-        toneGen = null
+        stopSpeaker()
         stopMic()
-        brightnessActive = false
-        brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
-        brightnessRunnable = null
+        stopBrightness()
         closeCamera()
+    }
+
+    override fun onDestroy() {
+        try { stopSpeaker() } catch (e: Exception) {}
+        try { stopMic() } catch (e: Exception) {}
+        try { stopBrightness() } catch (e: Exception) {}
+        try { closeCamera() } catch (e: Exception) {}
+        super.onDestroy()
     }
 
     private fun startGps() {
@@ -516,16 +532,25 @@ class MainActivity : AppCompatActivity() {
     }
 
 
+    private fun stopBrightness() {
+        brightnessActive = false
+        brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
+        brightnessRunnable = null
+        brightnessValue = 1f
+        brightnessDirection = -1
+        // Restore the user's normal system brightness (remove the override)
+        try {
+            val p = window.attributes
+            p.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = p
+        } catch (e: Exception) {}
+        invalidateView()
+    }
+
     private fun startBrightness() {
+        stopSpeaker()
         if (brightnessActive) {
-            brightnessActive = false
-            // Reset to max
-            try {
-                val p = window.attributes
-                p.screenBrightness = 1f
-                window.attributes = p
-            } catch (e: Exception) {}
-            invalidateView()
+            stopBrightness()
             return
         }
         brightnessActive = true
@@ -543,9 +568,10 @@ class MainActivity : AppCompatActivity() {
                     p.screenBrightness = brightnessValue
                     window.attributes = p
                 } catch (e: Exception) {}
+                invalidateView()
                 count++
                 if (count < 1000) viewRef?.postDelayed(this, 50)
-                else brightnessActive = false
+                else stopBrightness()
             }
         }
         brightnessRunnable = runnable
@@ -862,20 +888,23 @@ class MainActivity : AppCompatActivity() {
                     drawBackButton(canvas, w, h)
                 }
                 2 -> {
-                    val active = speakerTop || speakerBottom
-                    val sc = if (active) Color.parseColor("#4CAF50") else Color.parseColor("#C9D1D9")
-                    canvas.drawText(
-                        if (speakerTop) "EARPIECE!" else "TAP LEFT",
-                        w / 4, h * 0.35f,
+                    canvas.drawText("SPEAKER TEST", w / 2, h * 0.12f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = sc; textSize = w * 0.032f
+                            color = Color.parseColor("#4CAF50"); textSize = w * 0.04f
                             textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         })
-                    canvas.drawText(
-                        if (speakerBottom) "SPEAKER!" else "TAP RIGHT",
-                        w * 3f / 4, h * 0.55f,
+                    val tl = if (speakerTop) "EARPIECE\nON - TAP TO STOP" else "EARPIECE\nTAP TO PLAY"
+                    val tc = if (speakerTop) Color.parseColor("#4CAF50") else Color.parseColor("#C9D1D9")
+                    canvas.drawText(tl, w / 4, h * 0.4f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = sc; textSize = w * 0.032f
+                            color = tc; textSize = w * 0.028f
+                            textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                        })
+                    val bl = if (speakerBottom) "SPEAKER\nON - TAP TO STOP" else "SPEAKER\nTAP TO PLAY"
+                    val bc = if (speakerBottom) Color.parseColor("#4CAF50") else Color.parseColor("#C9D1D9")
+                    canvas.drawText(bl, w * 3f / 4, h * 0.6f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = bc; textSize = w * 0.028f
                             textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                         })
                     canvas.drawLine(w / 2, h * 0.15f, w / 2, h * 0.8f,
