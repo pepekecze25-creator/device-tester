@@ -715,13 +715,16 @@ class MainActivity : AppCompatActivity() {
         m["flash"] = RectF(w * 0.05f, topY, w * 0.05f + pillW, topY + pillH)
         m["res"] = RectF(w * 0.38f, topY, w * 0.38f + pillW, topY + pillH)
         m["focus"] = RectF(w * 0.71f, topY, w * 0.71f + pillW, topY + pillH)
-        // Zoom pills (middle area)
-        val zoomY = h * 0.82f
-        val zoomW = w * 0.16f
-        val zoomH = h * 0.035f
-        m["zminus"] = RectF(w * 0.2f, zoomY, w * 0.2f + zoomW, zoomY + zoomH)
-        m["zval"] = RectF(w * 0.38f, zoomY, w * 0.62f, zoomY + zoomH)
-        m["zplus"] = RectF(w * 0.6f, zoomY, w * 0.6f + zoomW, zoomY + zoomH)
+        // Zoom pills (own row above the bottom bar, iPhone-style: centered, width-based)
+        val zoomY = bottomY - shutSize * 0.5f - h * 0.055f
+        val zoomW = w * 0.13f
+        val zoomH = h * 0.032f
+        val zgap = w * 0.02f
+        val zTotal = zoomW * 3 + zgap * 2
+        val zLeft = (w - zTotal) / 2f
+        m["zminus"] = RectF(zLeft, zoomY, zLeft + zoomW, zoomY + zoomH)
+        m["zval"] = RectF(zLeft + zoomW + zgap, zoomY, zLeft + zoomW * 2 + zgap, zoomY + zoomH)
+        m["zplus"] = RectF(zLeft + (zoomW + zgap) * 2, zoomY, zLeft + zoomW * 3 + zgap * 2, zoomY + zoomH)
         return m
     }
 
@@ -2175,3 +2178,4 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
+
