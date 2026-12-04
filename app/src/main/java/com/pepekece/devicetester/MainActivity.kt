@@ -532,16 +532,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun camToggleFrontBack() {
         val target = if (curFacing == 1) 0 else 1
-        if ((if (target == 1) frontCams else backCams).isEmpty()) {
-            if ((if (curFacing == 1) backCams else frontCams).isNotEmpty()) curFacing = if (curFacing == 1) 0 else 1
+        val targetList = if (target == 1) frontCams else backCams
+        if (targetList.isEmpty()) {
+            // Try to switch anyway if there's any camera on the other side
+            val otherList = if (curFacing == 1) backCams else frontCams
+            if (otherList.isNotEmpty()) curFacing = if (curFacing == 1) 0 else 1
             else return
         } else {
             curFacing = target
         }
         curCamIdx = 0
         closeCamera()
-        // Small delay to let the camera hardware fully release
-        animHandler.postDelayed({ openCurrentCamera() }, 200)
+        // Longer delay for hardware release + retry mechanism
+        animHandler.postDelayed({ 
+            try {
+                openCurrentCamera()
+            } catch (e: Exception) {
+                // Retry once after another delay
+                animHandler.postDelayed({ openCurrentCamera() }, 300)
+            }
+        }, 400)
     }
 
     private fun camNextLens() {
@@ -549,7 +559,13 @@ class MainActivity : AppCompatActivity() {
         if (list.size > 1) {
             curCamIdx = (curCamIdx + 1) % list.size
             closeCamera()
-            animHandler.postDelayed({ openCurrentCamera() }, 200)
+            animHandler.postDelayed({ 
+                try {
+                    openCurrentCamera()
+                } catch (e: Exception) {
+                    animHandler.postDelayed({ openCurrentCamera() }, 300)
+                }
+            }, 400)
         }
     }
 
@@ -650,17 +666,27 @@ class MainActivity : AppCompatActivity() {
         try {
             val f = captureFile ?: return
             if (!f.exists()) return
+
+            // Use FileProvider for Android 7+
+            val uri = try {
+                androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+            } catch (e: Exception) {
+                android.net.Uri.fromFile(f)
+            }
+
             val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
-            intent.setDataAndType(android.net.Uri.fromFile(f), "image/jpeg")
+            intent.setDataAndType(uri, "image/jpeg")
             intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(intent)
         } catch (e: Exception) {
+            Log.e("DT", "ViewPhoto", e)
+            // Fallback: try to open with simple file URI
             try {
                 val f = captureFile ?: return
                 val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
                 intent.setDataAndType(android.net.Uri.fromFile(f), "image/jpeg")
                 startActivity(intent)
-            } catch (e2: Exception) { Log.e("DT", "ViewPhoto", e2) }
+            } catch (e2: Exception) { Log.e("DT", "ViewPhoto2", e2) }
         }
     }
 
