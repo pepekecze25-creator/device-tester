@@ -15,8 +15,17 @@ android {
         // so Android always allows installing it as an update.
         versionCode System.getenv("GITHUB_RUN_NUMBER")?.toInteger() ?: 100
         versionName System.getenv("APP_VERSION") ?: "3.0"
+        signingConfig signingConfigs.debug
     }
 
+    signingConfigs {
+        create("stable") {
+            storeFile file(System.getenv("KEYSTORE_FILE") ?: "../../keystore/debug.keystore.b64")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
