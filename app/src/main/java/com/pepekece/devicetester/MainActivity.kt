@@ -114,6 +114,9 @@ class MainActivity : AppCompatActivity() {
     private var vibActive = false
     private var proximityActive = false
     private var proximityNear = false
+    private var btScanActive = false
+    private var btDevices: MutableList<Pair<String, String>> = mutableListOf()  // name to mac
+    private var btScanResult: String = "" 
     private var proximityEvent: android.hardware.SensorEvent? = null
     private var vibThread: Thread? = null
     private var flashOn = false
@@ -431,6 +434,7 @@ class MainActivity : AppCompatActivity() {
     private fun openCamera(index: Int) {
         stopFlash()
         teardownProximity()
+        stopBtScan()
         closeCamera()
         curFacing = 0
         curCamIdx = 0
@@ -827,6 +831,69 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {}
     }
 
+    // ---------- BLUETOOTH SCAN TEST ----------
+    private var btScanHandler: android.os.Handler? = null
+    private fun startBtScan() {
+        btScanActive = true
+        btDevices.clear()
+        btScanResult = ""
+        try {
+            val btManager = getSystemService(Context.BLUETOOTH_SCAN) as? android.bluetooth.BluetoothAdapter
+            if (btManager == null) { btScanResult = "NO ADAPTER"; invalidateView(); return }
+            if (!btManager.isEnabled) {
+                try { btManager.enable() } catch (e: Exception) { btScanResult = "BT DISABLED - enable in settings"; invalidateView(); return }
+            }
+            // Start discovery
+            try { btManager.startDiscovery() } catch (e: SecurityException) {
+                btScanResult = "NO PERMISSION - grant BLUETOOTH_SCAN"; invalidateView(); return
+            } catch (e: Exception) { btScanResult = "SCAN FAILED: ${e.message}"; invalidateView(); return }
+
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: android.content.Intent) {
+                    val action = intent.action
+                    if (action == android.bluetooth.BluetoothDevice.ACTION_FOUND) {
+                        val device = intent.getParcelableExtra<android.bluetooth.BluetoothDevice>(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
+                        if (device != null) {
+                            val name = device.name ?: "Unknown"
+                            val mac = device.address
+                            if (btDevices.none { it.second == mac }) {
+                                btDevices.add(name to mac)
+                                runOnUiThread { invalidateView() }
+                            }
+                        }
+                    } else if (action == android.bluetooth.BluetoothAdapter.ACTION_DISCOVERY_FINISHED) {
+                        btScanResult = "SCAN COMPLETE - found ${btDevices.size} devices"
+                        runOnUiThread { invalidateView() }
+                    }
+                }
+            }
+            registerReceiver(receiver, android.content.IntentFilter(android.bluetooth.BluetoothDevice.ACTION_FOUND))
+            registerReceiver(receiver, android.content.IntentFilter(android.bluetooth.BluetoothAdapter.ACTION_DISCOVERY_FINISHED))
+
+            // Auto-stop after 15 seconds
+            btScanHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            btScanHandler?.postDelayed({
+                try { btManager?.cancelDiscovery() } catch (e: Exception) {}
+                btScanActive = false
+                btScanResult = "SCAN COMPLETE - found ${btDevices.size} devices"
+                invalidateView()
+            }, 15000)
+        } catch (e: Exception) {
+            btScanResult = "ERROR: ${e.message}"
+            invalidateView()
+        }
+    }
+
+    private fun stopBtScan() {
+        btScanActive = false
+        try {
+            val btManager = getSystemService(Context.BLUETOOTH_SCAN) as? android.bluetooth.BluetoothAdapter
+            btManager?.cancelDiscovery()
+        } catch (e: Exception) {}
+        btScanHandler?.removeCallbacksAndMessages(null)
+        btScanHandler = null
+    }
+
     // ---------- MENU (grid of square icon tiles) ----------
     private data class MenuTile(val id: Int, val label: String, val icon: String, val color: Int)
     private val menuItems = listOf(
@@ -844,7 +911,8 @@ class MainActivity : AppCompatActivity() {
         MenuTile(12, "VIBRATE", "\uD83D\uDCF3", Color.parseColor("#64B5F6")),
         MenuTile(13, "TORCH", "\uD83D\uDD26", Color.parseColor("#FFC107")),
         MenuTile(14, "CHARGER", "\uD83D\uDD0C", Color.parseColor("#26A69A")),
-        MenuTile(15, "PROXIMITY", "\uD83D\uDC64", Color.parseColor("#80DEEA"))
+        MenuTile(15, "PROXIMITY", "\uD83D\uDC64", Color.parseColor("#80DEEA")),
+        MenuTile(16, "BT SCAN", "\uD83D\uDF66", Color.parseColor("#42A5F5"))
     )
 
     private fun menuRects(w: Float, h: Float, pad: Float): List<RectF> {
@@ -1506,6 +1574,14 @@ class MainActivity : AppCompatActivity() {
                     }
                     return true
                 }
+                16 -> {
+                    if (e.action == MotionEvent.ACTION_DOWN) {
+                        if (!btScanActive) startBtScan()
+                        else stopBtScan()
+                        invalidateView()
+                    }
+                    return true
+                }
 
             }
             return true
@@ -1997,6 +2073,53 @@ class MainActivity : AppCompatActivity() {
                         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = proxCol; setShadowLayer(if (proximityNear) 20f else 0f, 0f, 0f, Color.parseColor("#4CAF50")) })
                     canvas.drawText("EARPIECE / FOREHEAD", w / 2, h * 0.88f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.022f; textAlign = Paint.Align.CENTER })
+                    drawBackButton(canvas, w, h)
+                }
+                16 -> {
+                    canvas.drawText("BLUETOOTH SCAN", w / 2, h * 0.12f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#42A5F5"); textSize = w * 0.042f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+
+                    // Status
+                    val statusColor = if (btScanActive) Color.parseColor("#4CAF50") else if (btDevices.isEmpty()) Color.parseColor("#F44336") else Color.parseColor("#4CAF50")
+                    val statusText = if (btScanActive) "SCANNING... (${btDevices.size} found)" else if (btDevices.isEmpty()) "NO DEVICES" else "FOUND ${btDevices.size} DEVICES"
+                    canvas.drawText(statusText, w / 2, h * 0.22f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = statusColor; textSize = w * 0.035f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+
+                    if (btScanResult.isNotEmpty()) {
+                        canvas.drawText(btScanResult, w / 2, h * 0.30f,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.026f; textAlign = Paint.Align.CENTER })
+                    }
+
+                    // Device list
+                    if (btDevices.isNotEmpty()) {
+                        val listTop = h * 0.38f
+                        val listBottom = h * 0.85f
+                        val itemH = w * 0.08f
+                        val maxVisible = ((listBottom - listTop) / itemH).toInt().coerceAtMost(btDevices.size)
+
+                        for (i in 0 until maxVisible) {
+                            val (name, mac) = btDevices[i]
+                            val y = listTop + i * itemH
+                            // Background pill
+                            canvas.drawRoundRect(RectF(pad, y - itemH * 0.3f, w - pad, y + itemH * 0.5f), 8f, 8f,
+                                Paint().apply { color = Color.parseColor("#1A2027") })
+                            // Name
+                            canvas.drawText(name, pad + w * 0.02f, y + itemH * 0.15f,
+                                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.03f; typeface = Typeface.DEFAULT_BOLD })
+                            // MAC
+                            canvas.drawText(mac, w - pad - w * 0.02f, y + itemH * 0.15f,
+                                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.024f; textAlign = Paint.Align.RIGHT })
+                        }
+
+                        if (btDevices.size > maxVisible) {
+                            canvas.drawText("+${btDevices.size - maxVisible} more...", w / 2, listBottom + itemH * 0.3f,
+                                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.026f; textAlign = Paint.Align.CENTER })
+                        }
+                    }
+
+                    // Tap hint
+                    canvas.drawText(if (btScanActive) "TAP TO STOP" else "TAP TO SCAN", w / 2, h * 0.92f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.026f; textAlign = Paint.Align.CENTER })
                     drawBackButton(canvas, w, h)
                 }
                 6 -> {
