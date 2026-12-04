@@ -11,8 +11,10 @@ android {
         applicationId "com.pepekece.devicetester"
         minSdk 24
         targetSdk 34
-        versionCode 13
-        versionName "3.0"
+        // Auto-increment: every CI build gets a unique, higher versionCode
+        // so Android always allows installing it as an update.
+        versionCode System.getenv("GITHUB_RUN_NUMBER")?.toInteger() ?: 100
+        versionName System.getenv("APP_VERSION") ?: "3.0"
     }
 
     buildTypes {
