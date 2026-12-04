@@ -838,7 +838,7 @@ class MainActivity : AppCompatActivity() {
         btDevices.clear()
         btScanResult = ""
         try {
-            val btManager = getSystemService(Context.BLUETOOTH_SCAN) as? android.bluetooth.BluetoothAdapter
+            val btManager = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
             if (btManager == null) { btScanResult = "NO ADAPTER"; invalidateView(); return }
             if (!btManager.isEnabled) {
                 try { btManager.enable() } catch (e: Exception) { btScanResult = "BT DISABLED - enable in settings"; invalidateView(); return }
@@ -887,7 +887,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopBtScan() {
         btScanActive = false
         try {
-            val btManager = getSystemService(Context.BLUETOOTH_SCAN) as? android.bluetooth.BluetoothAdapter
+            val btManager = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
             btManager?.cancelDiscovery()
         } catch (e: Exception) {}
         btScanHandler?.removeCallbacksAndMessages(null)
