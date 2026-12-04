@@ -571,22 +571,24 @@ class MainActivity : AppCompatActivity() {
     private fun camZoom(delta: Int) {
         try {
             if (cam == null) return
-            val max = camGetMaxZoom()
+            val p = cam.parameters
+            val max = p.maxZoom
             if (max <= 0) return
-            var z = camGetZoom() + delta
+            var z = p.zoom + delta
             if (z < 0) z = 0
             if (z > max) z = max
-            camSetZoom(z)
+            p.zoom = z
+            cam.parameters = p
             camZoom = z
-        } catch (e: Exception) {}
+        } catch (e: Exception) { Log.e("DT", "Zoom", e) }
         invalidateView()
     }
 
     private fun camGetMaxZoom(): Int {
-        return try { (android.hardware.Camera::class.java.getMethod("getMaxZoom").invoke(cam) as Int) } catch (e: Exception) { 0 }
+        return try { cam?.parameters?.maxZoom ?: 0 } catch (e: Exception) { 0 }
     }
     private fun camGetZoom(): Int {
-        return try { (android.hardware.Camera::class.java.getMethod("getZoom").invoke(cam) as Int) } catch (e: Exception) { 0 }
+        return try { cam?.parameters?.zoom ?: 0 } catch (e: Exception) { 0 }
     }
     private fun camSetZoom(z: Int) {
         try { android.hardware.Camera::class.java.getMethod("setZoom", Int::class.javaPrimitiveType).invoke(cam, z) } catch (e: Exception) {}
@@ -754,34 +756,21 @@ class MainActivity : AppCompatActivity() {
         try { (getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)?.cancel() } catch (e: Exception) {}
     }
 
-    // ---------- FLASHLIGHT TEST ----------
+    // ---------- FLASHLIGHT TEST (CameraManager - modern API) ----------
     private fun setFlash(on: Boolean) {
         if (on) {
             if (flashOn) return
             try {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                    ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 200)
-                    return
+                val cm = getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager ?: return
+                // Find a camera with flash
+                var torchCam = ""
+                for (id in cm.cameraIdList) {
+                    val ch = cm.getCameraCharacteristics(id)
+                    val flash = ch.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE)
+                    if (flash == true) { torchCam = id; break }
                 }
-                var torchId = -1
-                for (i in 0 until 8) {
-                    if (torchId != -1) break
-                    try {
-                        val c = android.hardware.Camera.open(i)
-                        val pm = c.parameters
-                        val has = pm.supportedFlashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_TORCH)
-                        try { c.release() } catch (e: Exception) {}
-                        if (has) torchId = i
-                    } catch (e: Exception) { break }
-                }
-                if (torchId == -1) { flashOn = false; invalidateView(); return }
-                val cam = android.hardware.Camera.open(torchId)
-                val p = cam.parameters
-                if (p.supportedFlashModes.contains(android.hardware.Camera.Parameters.FLASH_MODE_TORCH)) {
-                    p.flashMode = android.hardware.Camera.Parameters.FLASH_MODE_TORCH
-                    cam.parameters = p
-                }
-                flashCam = cam
+                if (torchCam.isEmpty()) { flashOn = false; invalidateView(); return }
+                cm.setTorchMode(torchCam, true)
                 flashOn = true
             } catch (e: Exception) { Log.e("DT", "Flash", e); flashOn = false }
             invalidateView()
@@ -792,7 +781,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopFlash() {
         flashOn = false
-        try { flashCam?.release(); flashCam = null } catch (e: Exception) {}
+        try {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+            for (id in cm?.cameraIdList ?: emptyArray()) {
+                try { cm?.setTorchMode(id, false) } catch (e: Exception) {}
+            }
+        } catch (e: Exception) {}
     }
 
     // ---------- CHARGER TEST ----------
