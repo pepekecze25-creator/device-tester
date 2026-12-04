@@ -470,8 +470,8 @@ class MainActivity : AppCompatActivity() {
             if (root != null) {
                 val tv = TextureView(this)
                 val wPx = if (screenW > 0) screenW else resources.displayMetrics.widthPixels
-                val hPx = ((if (screenH > 0) screenH else resources.displayMetrics.heightPixels) * 0.5f).toInt()
-                val lp = FrameLayout.LayoutParams(wPx, hPx, Gravity.TOP)
+                val hPx = if (screenH > 0) screenH else resources.displayMetrics.heightPixels
+                val lp = FrameLayout.LayoutParams(wPx, hPx)
                 tv.layoutParams = lp
                 root.addView(tv)
                 textureView = tv
@@ -479,7 +479,15 @@ class MainActivity : AppCompatActivity() {
                     override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
                         try {
                             val c = cam ?: return
-                            c.setDisplayOrientation(if (curFacing == 1) 270 else 90)
+                            // Calculate correct orientation based on screen rotation
+                            val degrees = when(windowManager.defaultDisplay.rotation) {
+                                android.view.Surface.ROTATION_0 -> 0
+                                android.view.Surface.ROTATION_90 -> 90
+                                android.view.Surface.ROTATION_180 -> 180
+                                else -> 270
+                            }
+                            val result = if (curFacing == 1) (90 + degrees) % 360 else (270 - degrees + 360) % 360
+                            c.setDisplayOrientation(result)
                             c.setPreviewTexture(st)
                             c.startPreview()
                         } catch (e: Exception) { Log.e("DT", "Cam", e) }
@@ -527,12 +535,17 @@ class MainActivity : AppCompatActivity() {
         }
         curCamIdx = 0
         closeCamera()
-        openCurrentCamera()
+        // Small delay to let the camera hardware fully release
+        animHandler.postDelayed({ openCurrentCamera() }, 200)
     }
 
     private fun camNextLens() {
         val list = currentList()
-        if (list.size > 1) { curCamIdx = (curCamIdx + 1) % list.size; closeCamera(); openCurrentCamera() }
+        if (list.size > 1) {
+            curCamIdx = (curCamIdx + 1) % list.size
+            closeCamera()
+            animHandler.postDelayed({ openCurrentCamera() }, 200)
+        }
     }
 
     private fun camCycleRes() {
@@ -628,6 +641,24 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) { Log.e("DT", "Cap", e) }
     }
 
+    private fun viewPhoto() {
+        try {
+            val f = captureFile ?: return
+            if (!f.exists()) return
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+            intent.setDataAndType(android.net.Uri.fromFile(f), "image/jpeg")
+            intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(intent)
+        } catch (e: Exception) {
+            try {
+                val f = captureFile ?: return
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+                intent.setDataAndType(android.net.Uri.fromFile(f), "image/jpeg")
+                startActivity(intent)
+            } catch (e2: Exception) { Log.e("DT", "ViewPhoto", e2) }
+        }
+    }
+
     private fun deleteCapture() {
         try { captureFile?.delete(); captureFile = null } catch (e: Exception) {}
         thumb = null
@@ -697,15 +728,21 @@ class MainActivity : AppCompatActivity() {
                 Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.03f; textAlign = Paint.Align.CENTER })
         }
 
-        // BOTTOM: Thumbnail (left)
+        // BOTTOM: Thumbnail (left) - tap to view
         val thumbR = btns["thumb"]!!
         canvas.drawRoundRect(thumbR, 8f, 8f, Paint().apply { color = Color.parseColor("#2D3748") })
         thumb?.let {
             canvas.drawBitmap(it, null, RectF(thumbR.left + 2, thumbR.top + 2, thumbR.right - 2, thumbR.bottom - 2), Paint(Paint.FILTER_BITMAP_FLAG))
         }
         canvas.drawRoundRect(thumbR, 8f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 1.5f; color = Color.parseColor("#4A5568")
+            style = Paint.Style.STROKE; strokeWidth = 1.5f
+            color = if (thumb != null) Color.parseColor("#4CAF50") else Color.parseColor("#4A5568")
         })
+        if (thumb != null) {
+            // Small "eye" icon hint
+            canvas.drawText("\uD83D\uDC41", thumbR.centerX(), thumbR.top - 8f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#4CAF50"); textSize = w * 0.022f; textAlign = Paint.Align.CENTER })
+        }
 
         // BOTTOM: Shutter (big white circle - iPhone style)
         val shutR = btns["shutter"]!!
@@ -1366,7 +1403,7 @@ class MainActivity : AppCompatActivity() {
                     if (e.action == MotionEvent.ACTION_DOWN) {
                         val btns = camBtns(w, h)
                         if (btns["thumb"]!!.contains(e.x, e.y)) {
-                            if (thumb != null) { deleteCapture(); invalidateView() }
+                            if (thumb != null) { viewPhoto(); invalidateView() }
                         }
                         else if (btns["flip"]!!.contains(e.x, e.y)) camToggleFrontBack()
                         else if (btns["shutter"]!!.contains(e.x, e.y)) camCapture()
