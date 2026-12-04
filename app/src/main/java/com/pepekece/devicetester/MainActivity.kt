@@ -570,25 +570,25 @@ class MainActivity : AppCompatActivity() {
 
     private fun camZoom(delta: Int) {
         try {
-            if (cam == null) return
-            val p = cam.parameters
+            val c = cam ?: return
+            val p = c.parameters
             val max = p.maxZoom
             if (max <= 0) return
             var z = p.zoom + delta
             if (z < 0) z = 0
             if (z > max) z = max
             p.zoom = z
-            cam.parameters = p
+            c.parameters = p
             camZoom = z
         } catch (e: Exception) { Log.e("DT", "Zoom", e) }
         invalidateView()
     }
 
     private fun camGetMaxZoom(): Int {
-        return try { cam?.parameters?.maxZoom ?: 0 } catch (e: Exception) { 0 }
+        return try { cam?.let { c -> c.parameters.maxZoom } ?: 0 } catch (e: Exception) { 0 }
     }
     private fun camGetZoom(): Int {
-        return try { cam?.parameters?.zoom ?: 0 } catch (e: Exception) { 0 }
+        return try { cam?.let { c -> c.parameters.zoom } ?: 0 } catch (e: Exception) { 0 }
     }
     private fun camSetZoom(z: Int) {
         try { android.hardware.Camera::class.java.getMethod("setZoom", Int::class.javaPrimitiveType).invoke(cam, z) } catch (e: Exception) {}
