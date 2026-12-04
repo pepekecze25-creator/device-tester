@@ -868,13 +868,10 @@ class MainActivity : AppCompatActivity() {
                 override fun run() {
                     if (!speakerOn) return
                     try {
-                        // Play a short beep pattern (alternating tones)
-                        val toneCode = when (patternIdx % 3) {
-                            0 -> ToneGenerator.TONE_PROP_BEEP
-                            1 -> ToneGenerator.TONE_PROP_BEEP2
-                            else -> ToneGenerator.TONE_RING
-                        }
-                        toneGen?.startTone(toneCode, 400)
+                        // Play a simple pattern using the two available tones
+                        val toneCode = if (patternIdx % 2 == 0) ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_BEEP2
+                        val dur = if (patternIdx % 4 == 0) 600 else 300
+                        toneGen?.startTone(toneCode, dur)
                         patternIdx++
                     } catch (e: Exception) { stopSpeaker(); return }
                     mainHandler.postDelayed(this, 500)
