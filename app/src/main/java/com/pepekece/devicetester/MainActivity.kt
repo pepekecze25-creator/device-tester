@@ -83,6 +83,7 @@ class MainActivity : AppCompatActivity() {
     private var brightnessDirection = -1
     private var brightnessOriginal = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     private var brightnessRunnable: Runnable? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var speakerOn = false
     private var speakerChannel = false
     private var speakerLoop: Runnable? = null
@@ -240,6 +241,15 @@ class MainActivity : AppCompatActivity() {
             }
             if (found.isEmpty()) {
                 try { val v = tm?.deviceId; if (!v.isNullOrEmpty()) { found = v; method = "getDeviceId()" } } catch (e: Exception) {}
+            }
+            if (found.isEmpty()) {
+                try { val v = android.provider.Settings.Secure.getString(contentResolver, "device_id"); if (!v.isNullOrEmpty()) { found = v; method = "Secure.device_id" } } catch (e: Exception) {}
+            }
+            if (found.isEmpty()) {
+                try { val v = android.provider.Settings.Global.getString(contentResolver, "imei"); if (!v.isNullOrEmpty()) { found = v; method = "Global.imei" } } catch (e: Exception) {}
+            }
+            if (found.isEmpty()) {
+                try { val v = android.provider.Settings.Secure.getString(contentResolver, "imei"); if (!v.isNullOrEmpty()) { found = v; method = "Secure.imei" } } catch (e: Exception) {}
             }
         }
         if (found.isNotEmpty()) {
@@ -838,7 +848,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun playSpeaker(top: Boolean) {
-        // Short, clearly audible tone on the selected channel, then auto-stops
+        // TOGGLE: if already playing on this channel, stop. Otherwise start looping.
+        if (speakerOn && speakerChannel == top) {
+            stopSpeaker()
+            return
+        }
+        // Stop other channel if playing
         stopSpeaker()
         speakerOn = true
         speakerChannel = top
@@ -847,18 +862,26 @@ class MainActivity : AppCompatActivity() {
         try {
             val stream = if (top) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
             toneGen = ToneGenerator(stream, 100)
-            toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 1200)
-            val channel = top
-            viewRef?.postDelayed({
-                try { toneGen?.stopTone(); toneGen?.release() } catch (e: Exception) {}
-                toneGen = null
-                if (speakerChannel == channel && speakerOn) {
-                    speakerOn = false
-                    speakerTop = false
-                    speakerBottom = false
-                    invalidateView()
+            // Loop: play a pattern of tones
+            val loopRunnable = object : Runnable {
+                var patternIdx = 0
+                override fun run() {
+                    if (!speakerOn) return
+                    try {
+                        // Play a short beep pattern (alternating tones)
+                        val toneCode = when (patternIdx % 3) {
+                            0 -> ToneGenerator.TONE_PROP_BEEP
+                            1 -> ToneGenerator.TONE_PROP_BEEP2
+                            else -> ToneGenerator.TONE_DIAL
+                        }
+                        toneGen?.startTone(toneCode, 400)
+                        patternIdx++
+                    } catch (e: Exception) { stopSpeaker(); return }
+                    mainHandler.postDelayed(this, 500)
                 }
-            }, 1300)
+            }
+            speakerLoop = loopRunnable
+            mainHandler.postDelayed(loopRunnable, 0)
         } catch (e: Exception) {
             try { toneGen?.release() } catch (x: Exception) {}
             toneGen = null
@@ -871,7 +894,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopSpeaker() {
         speakerOn = false
-        speakerLoop?.let { viewRef?.removeCallbacks(it) }
+        speakerLoop?.let { mainHandler.removeCallbacks(it) }
         speakerLoop = null
         try { toneGen?.stopTone(); toneGen?.release() } catch (e: Exception) {}
         toneGen = null
@@ -984,7 +1007,7 @@ class MainActivity : AppCompatActivity() {
     private fun startMic() {
         stopMic()
         brightnessActive = false
-        brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
+        brightnessRunnable?.let { mainHandler.removeCallbacks(it) }
         brightnessRunnable = null
         micLevel = 0
         micActive = true
@@ -1045,7 +1068,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopBrightness() {
         brightnessActive = false
-        brightnessRunnable?.let { viewRef?.removeCallbacks(it) }
+        brightnessRunnable?.let { mainHandler.removeCallbacks(it) }
         brightnessRunnable = null
         brightnessValue = 1f
         brightnessDirection = -1
@@ -1090,12 +1113,12 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Exception) {}
                 invalidateView()
                 count++
-                if (count < 1000) viewRef?.postDelayed(this, 50)
+                if (count < 1000) mainHandler.postDelayed(this, 50)
                 else stopBrightness()
             }
         }
         brightnessRunnable = runnable
-        viewRef?.postDelayed(runnable, 50)
+        mainHandler.postDelayed(runnable, 50)
         invalidateView()
     }
 
@@ -1667,24 +1690,38 @@ class MainActivity : AppCompatActivity() {
                         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.024f; typeface = Typeface.DEFAULT_BOLD })
                     if (imeiDiag2.isNotEmpty()) canvas.drawText(imeiDiag2, pad, h * 0.705f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.024f; typeface = Typeface.DEFAULT_BOLD })
-                    // Barcode (simple line pattern from IMEI digits)
-                    val barY = h * 0.76f
-                    val barH = h * 0.06f
-                    var bx = pad
-                    val imeiStr = infoImei.replace("N/A", "000000000000000")
-                    for (c in imeiStr) {
-                        if (c == 'N') continue
-                        val digit = c - '0'
-                        val barW = (3f + digit * 1.5f)
-                        canvas.drawRect(bx, barY, bx + barW, barY + barH,
-                            Paint().apply { color = Color.BLACK })
-                        bx += barW + 2f
+                    // Barcode (only draw if real IMEI is available)
+                    if (infoImei != "N/A" && infoImei != "--") {
+                        val barY = h * 0.76f
+                        val barH = h * 0.06f
+                        var bx = pad
+                        val imeiStr = infoImei
+                        for (c in imeiStr) {
+                            if (c == 'N') continue
+                            val digit = (c - '0').coerceAtLeast(0)
+                            val barW = (3f + digit * 1.5f)
+                            canvas.drawRect(bx, barY, bx + barW, barY + barH,
+                                Paint().apply { color = Color.BLACK })
+                            bx += barW + 2f
+                        }
+                        canvas.drawText(infoImei, w / 2, barY + barH + 25f,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.parseColor("#C9D1D9"); textSize = w * 0.024f
+                                textAlign = Paint.Align.CENTER
+                            })
+                    } else {
+                        val barY = h * 0.78f
+                        canvas.drawText("No IMEI barcode available", w / 2, barY,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.parseColor("#FF9800"); textSize = w * 0.028f
+                                textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                            })
+                        canvas.drawText("(Dial *#06# to see it)", w / 2, barY + 35f,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.parseColor("#C9D1D9"); textSize = w * 0.024f
+                                textAlign = Paint.Align.CENTER
+                            })
                     }
-                    canvas.drawText(infoImei, w / 2, barY + barH + 25f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.parseColor("#C9D1D9"); textSize = w * 0.024f
-                            textAlign = Paint.Align.CENTER
-                        })
                     drawBackButton(canvas, w, h)
                 }
                 12 -> {
