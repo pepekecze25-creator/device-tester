@@ -82,6 +82,8 @@ class MainActivity : AppCompatActivity() {
     private var brightnessValue = 1f
     private var brightnessDirection = -1
     private var brightnessOriginal = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    private var menuAnimStart = 0L
+    private val animHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var brightnessRunnable: Runnable? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var speakerOn = false
@@ -164,6 +166,7 @@ class MainActivity : AppCompatActivity() {
         collectExtraInfo()
         try { val dm = resources.displayMetrics; screenW = dm.widthPixels; screenH = dm.heightPixels } catch (e: Exception) {}
         listCameras()
+        menuAnimStart = System.currentTimeMillis()
         setupAccelerometer()
         // Detect S Pen / stylus
         try {
@@ -907,6 +910,7 @@ class MainActivity : AppCompatActivity() {
                 if (selectedTest == 9) stopMic()
                 stopBrightness()
                 selectedTest = 0
+                menuAnimStart = System.currentTimeMillis()
                 drawPaths.clear()
                 showBackBtn = false
                 closeCamera()
@@ -948,6 +952,7 @@ class MainActivity : AppCompatActivity() {
             stopVibration()
             stopFlash()
             selectedTest = 0
+            menuAnimStart = System.currentTimeMillis()
             drawPaths.clear()
             showBackBtn = false
             closeCamera()
@@ -1400,8 +1405,16 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            canvas.drawColor(Color.parseColor("#0D1117"))
+            // Gradient background (deep navy to dark purple)
+            val bgGrad = android.graphics.LinearGradient(0f, 0f, 0f, h,
+                android.graphics.Color.parseColor("#0A0E1A"),
+                android.graphics.Color.parseColor("#12101E"),
+                android.graphics.Shader.TileMode.CLAMP)
+            canvas.drawRect(0f, 0f, w, h, Paint().apply { shader = bgGrad })
             drawAppHeader(canvas, w, h)
+            // Accent line under header
+            canvas.drawRect(w * 0.03f, h * 0.055f, w * 0.97f, h * 0.055f + 1.5f,
+                Paint().apply { color = android.graphics.Color.parseColor("#6C63FF"); alpha = 120 })
             // Factory reset button (bottom right)
             val frX2 = w - 30f
             val frY2 = h - 30f
@@ -1428,22 +1441,48 @@ class MainActivity : AppCompatActivity() {
 
             when (selectedTest) {
                 0 -> {
+                    // Stagger animation: each tile fades in 60ms after the previous
+                    if (menuAnimStart == 0L) menuAnimStart = System.currentTimeMillis()
+                    val elapsed = System.currentTimeMillis() - menuAnimStart
                     val rects = menuRects(w, h, pad)
                     for ((k, r) in rects.withIndex()) {
                         val it = menuItems[k]
-                        canvas.drawRoundRect(r, 16f, 16f, Paint().apply { color = Color.parseColor("#151A21") })
-                        canvas.drawRoundRect(r, 16f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            style = Paint.Style.STROKE; strokeWidth = 2.5f; color = it.color
+                        val tileDelay = k * 60L
+                        val tileElapsed = (elapsed - tileDelay).coerceAtLeast(0)
+                        val alpha = (Math.min(tileElapsed, 350L).toInt() * 255 / 350).coerceIn(0, 255)
+                        if (alpha == 0) continue
+                        val a = alpha / 255f
+                        // Gradient fill (dark to slightly lighter with tile color tint)
+                        val dark = android.graphics.Color.argb((18 * a).toInt(), 20, 25, 35)
+                        val light = android.graphics.Color.argb((28 * a).toInt(), 30, 38, 52)
+                        val tileGrad = android.graphics.LinearGradient(r.left, r.top, r.left, r.bottom, dark, light, android.graphics.Shader.TileMode.CLAMP)
+                        canvas.drawRoundRect(r, 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            shader = tileGrad; alpha = alpha
                         })
+                        // Colored border with glow
+                        canvas.drawRoundRect(r, 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.STROKE; strokeWidth = 2f
+                            color = android.graphics.Color.argb(alpha, android.graphics.Color.red(it.color), android.graphics.Color.green(it.color), android.graphics.Color.blue(it.color))
+                            setShadowLayer(8f, 0f, 0f, android.graphics.Color.argb((60 * a).toInt(), android.graphics.Color.red(it.color), android.graphics.Color.green(it.color), android.graphics.Color.blue(it.color)))
+                        })
+                        // Icon
                         canvas.drawText(it.icon, r.centerX(), r.centerY() - r.height() * 0.06f,
                             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                textSize = r.height() * 0.42f; textAlign = Paint.Align.CENTER
+                                textSize = r.height() * 0.40f; textAlign = Paint.Align.CENTER; alpha = alpha
                             })
+                        // Label
                         canvas.drawText(it.label, r.centerX(), r.bottom - r.height() * 0.13f,
                             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = it.color; textSize = r.height() * 0.105f
+                                color = android.graphics.Color.argb(alpha, android.graphics.Color.red(it.color), android.graphics.Color.green(it.color), android.graphics.Color.blue(it.color))
+                                textSize = r.height() * 0.10f
                                 textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+                                letterSpacing = 0.05f
                             })
+                        // Continue animation
+                        if (alpha < 255) {
+                            val h = this@MainActivity
+                            h.animHandler.postDelayed({ h.invalidateView() }, 30)
+                        }
                     }
                 }
                 1 -> {
