@@ -1449,39 +1449,38 @@ class MainActivity : AppCompatActivity() {
                         val it = menuItems[k]
                         val tileDelay = k * 60L
                         val tileElapsed = (elapsed - tileDelay).coerceAtLeast(0)
-                        val alpha = (Math.min(tileElapsed, 350L).toInt() * 255 / 350).coerceIn(0, 255)
-                        if (alpha == 0) continue
-                        val a = alpha / 255f
-                        // Gradient fill (dark to slightly lighter with tile color tint)
-                        val dark = android.graphics.Color.argb((18 * a).toInt(), 20, 25, 35)
-                        val light = android.graphics.Color.argb((28 * a).toInt(), 30, 38, 52)
+                        val tileA = (Math.min(tileElapsed, 350L).toInt() * 255 / 350).coerceIn(0, 255)
+                        if (tileA == 0) continue
+                        val aF = tileA / 255f
+                        // Gradient fill
+                        val dark = android.graphics.Color.argb((18 * aF).toInt(), 20, 25, 35)
+                        val light = android.graphics.Color.argb((28 * aF).toInt(), 30, 38, 52)
                         val tileGrad = android.graphics.LinearGradient(r.left, r.top, r.left, r.bottom, dark, light, android.graphics.Shader.TileMode.CLAMP)
                         canvas.drawRoundRect(r, 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            shader = tileGrad; alpha = alpha
+                            shader = tileGrad; this.alpha = tileA
                         })
                         // Colored border with glow
                         canvas.drawRoundRect(r, 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             style = Paint.Style.STROKE; strokeWidth = 2f
-                            color = android.graphics.Color.argb(alpha, android.graphics.Color.red(it.color), android.graphics.Color.green(it.color), android.graphics.Color.blue(it.color))
-                            setShadowLayer(8f, 0f, 0f, android.graphics.Color.argb((60 * a).toInt(), android.graphics.Color.red(it.color), android.graphics.Color.green(it.color), android.graphics.Color.blue(it.color)))
+                            color = android.graphics.Color.argb(tileA, android.graphics.Color.red(it.color), android.graphics.Color.green(it.color), android.graphics.Color.blue(it.color))
+                            setShadowLayer(8f, 0f, 0f, android.graphics.Color.argb((60 * aF).toInt(), android.graphics.Color.red(it.color), android.graphics.Color.green(it.color), android.graphics.Color.blue(it.color)))
                         })
                         // Icon
                         canvas.drawText(it.icon, r.centerX(), r.centerY() - r.height() * 0.06f,
                             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                textSize = r.height() * 0.40f; textAlign = Paint.Align.CENTER; alpha = alpha
+                                textSize = r.height() * 0.40f; textAlign = Paint.Align.CENTER; this.alpha = tileA
                             })
                         // Label
                         canvas.drawText(it.label, r.centerX(), r.bottom - r.height() * 0.13f,
                             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = android.graphics.Color.argb(alpha, android.graphics.Color.red(it.color), android.graphics.Color.green(it.color), android.graphics.Color.blue(it.color))
+                                color = android.graphics.Color.argb(tileA, android.graphics.Color.red(it.color), android.graphics.Color.green(it.color), android.graphics.Color.blue(it.color))
                                 textSize = r.height() * 0.10f
                                 textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
                                 letterSpacing = 0.05f
                             })
                         // Continue animation
-                        if (alpha < 255) {
-                            val h = this@MainActivity
-                            h.animHandler.postDelayed({ h.invalidateView() }, 30)
+                        if (tileA < 255) {
+                            animHandler.postDelayed({ invalidateView() }, 30)
                         }
                     }
                 }
