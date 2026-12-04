@@ -65,14 +65,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Purrin-Phone-Tester.apk
-          tag_name: v3.0
-          name: "Purrin Phone Tester v3.0"
+          tag_name: v3.1
+          name: "Purrin Phone Tester v3.1"
           body: |
-            ## Purrin Phone Tester v3.0
+            ## Purrin Phone Tester v3.1
 
             A 100% local, privacy-friendly Android hardware & device diagnostic. No ads, no accounts, no network, no data leaves the phone.
 
-            ### What's new in v3.0
+            ### What's new in v3.1
+            - **NEW UI: Modern gradient tiles with stagger fade-in animations**
+            - Fixed: Brightness test now reliably stops when you leave
+            - Speaker test is now a TOGGLE (tap to play/stop, loops tones)
+            - IMEI + barcode: only shown when actually available
+            - Gradient background + accent line for modern look
             - New icon-tile menu (square buttons, app logo header on every screen)
             - Full camera rework: bounded preview (not stretched across the screen), Front/Back + lens switch, per-camera zoom, tap-to-focus, focus mode, flash (Off/On/Torch), and a live resolution (MP) switcher that reads the phone's real main-sensor sizes
             - Camera capture is automatically deleted when you leave the camera (only a small thumbnail shows while you are on it)
