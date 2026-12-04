@@ -834,6 +834,27 @@ class MainActivity : AppCompatActivity() {
     // ---------- BLUETOOTH SCAN TEST ----------
     private var btScanHandler: android.os.Handler? = null
     private fun startBtScan() {
+        // Request runtime permissions first (API 31+: BLUETOOTH_SCAN + BLUETOOTH_CONNECT; older: location needed for discovery)
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                val needed = mutableListOf<String>()
+                if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) needed.add(android.Manifest.permission.BLUETOOTH_SCAN)
+                if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) needed.add(android.Manifest.permission.BLUETOOTH_CONNECT)
+                if (needed.isNotEmpty()) {
+                    btScanResult = "Grant Bluetooth permission and tap again"
+                    invalidateView()
+                    ActivityCompat.requestPermissions(this, needed.toTypedArray(), 400)
+                    return
+                }
+            } else {
+                if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    btScanResult = "Location permission needed for BT scan - tap to grant"
+                    invalidateView()
+                    ActivityCompat.requestPermissions(this, arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION), 400)
+                    return
+                }
+            }
+        } catch (e: Exception) {}
         btScanActive = true
         btDevices.clear()
         btScanResult = ""
@@ -1210,6 +1231,11 @@ class MainActivity : AppCompatActivity() {
         if (requestCode == 100) {
             try { checkCellular() } catch (e: Exception) {}
             refreshImei()
+        }
+        if (requestCode == 400) {
+            val allGranted = grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
+            if (allGranted) startBtScan()
+            else { btScanActive = false; btScanResult = "Bluetooth permission DENIED - enable in app settings"; invalidateView() }
         }
     }
 
