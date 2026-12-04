@@ -112,6 +112,9 @@ class MainActivity : AppCompatActivity() {
     private var screenW = 0
     private var screenH = 0
     private var vibActive = false
+    private var proximityActive = false
+    private var proximityNear = false
+    private var proximityEvent: android.hardware.SensorEvent? = null
     private var vibThread: Thread? = null
     private var flashOn = false
     private var flashCam: android.hardware.Camera? = null
@@ -168,6 +171,7 @@ class MainActivity : AppCompatActivity() {
         listCameras()
         menuAnimStart = System.currentTimeMillis()
         setupAccelerometer()
+        setupProximity()
         // Detect S Pen / stylus
         try {
             val inputManager = getSystemService(Context.INPUT_SERVICE) as android.hardware.input.InputManager
@@ -426,6 +430,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openCamera(index: Int) {
         stopFlash()
+        teardownProximity()
         closeCamera()
         curFacing = 0
         curCamIdx = 0
@@ -470,8 +475,8 @@ class MainActivity : AppCompatActivity() {
             if (root != null) {
                 val tv = TextureView(this)
                 val wPx = if (screenW > 0) screenW else resources.displayMetrics.widthPixels
-                val hPx = if (screenH > 0) screenH else resources.displayMetrics.heightPixels
-                val lp = FrameLayout.LayoutParams(wPx, hPx)
+                val hPx = ((if (screenH > 0) screenH else resources.displayMetrics.heightPixels) * 0.65f).toInt()
+                val lp = FrameLayout.LayoutParams(wPx, hPx, Gravity.CENTER_VERTICAL)
                 tv.layoutParams = lp
                 root.addView(tv)
                 textureView = tv
@@ -486,7 +491,7 @@ class MainActivity : AppCompatActivity() {
                                 android.view.Surface.ROTATION_180 -> 180
                                 else -> 270
                             }
-                            val result = if (curFacing == 1) (90 + degrees) % 360 else (270 - degrees + 360) % 360
+                            val result = if (curFacing == 1) (270 - degrees + 360) % 360 else (90 + degrees) % 360
                             c.setDisplayOrientation(result)
                             c.setPreviewTexture(st)
                             c.startPreview()
@@ -771,6 +776,31 @@ class MainActivity : AppCompatActivity() {
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.035f; textAlign = Paint.Align.CENTER })
     }
 
+    // ---------- PROXIMITY SENSOR TEST ----------
+    private var proximityListener: android.hardware.SensorEventListener? = null
+    private fun setupProximity() {
+        try {
+            val sm = getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager ?: return
+            val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY) ?: return
+            proximityListener = object : android.hardware.SensorEventListener {
+                override fun onSensorChanged(event: android.hardware.SensorEvent) {
+                    proximityNear = event.values[0] < sensor.maximumRange
+                    if (selectedTest == 15) invalidateView()
+                }
+                override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+            }
+            sm.registerListener(proximityListener, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
+        } catch (e: Exception) { Log.e("DT", "Prox", e) }
+    }
+
+    private fun teardownProximity() {
+        try {
+            val sm = getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
+            proximityListener?.let { sm?.unregisterListener(it) }
+            proximityListener = null
+        } catch (e: Exception) {}
+    }
+
     // ---------- MENU (grid of square icon tiles) ----------
     private data class MenuTile(val id: Int, val label: String, val icon: String, val color: Int)
     private val menuItems = listOf(
@@ -787,7 +817,8 @@ class MainActivity : AppCompatActivity() {
         MenuTile(11, "INFO", "\u2139\uFE0F", Color.parseColor("#29B6F6")),
         MenuTile(12, "VIBRATE", "\uD83D\uDCF3", Color.parseColor("#64B5F6")),
         MenuTile(13, "TORCH", "\uD83D\uDD26", Color.parseColor("#FFC107")),
-        MenuTile(14, "CHARGER", "\uD83D\uDD0C", Color.parseColor("#26A69A"))
+        MenuTile(14, "CHARGER", "\uD83D\uDD0C", Color.parseColor("#26A69A")),
+        MenuTile(15, "PROXIMITY", "\uD83D\uDC64", Color.parseColor("#80DEEA"))
     )
 
     private fun menuRects(w: Float, h: Float, pad: Float): List<RectF> {
@@ -859,6 +890,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopVibration() {
         vibActive = false
         try { (getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)?.cancel() } catch (e: Exception) {}
+        invalidateView()
     }
 
     // ---------- FLASHLIGHT TEST (CameraManager - modern API) ----------
@@ -892,6 +924,7 @@ class MainActivity : AppCompatActivity() {
                 try { cm?.setTorchMode(id, false) } catch (e: Exception) {}
             }
         } catch (e: Exception) {}
+        invalidateView()
     }
 
     private fun restoreBrightness() {
@@ -1440,6 +1473,13 @@ class MainActivity : AppCompatActivity() {
                     }
                     return true
                 }
+                15 -> {
+                    if (e.action == MotionEvent.ACTION_DOWN) {
+                        proximityActive = !proximityActive
+                        invalidateView()
+                    }
+                    return true
+                }
 
             }
             return true
@@ -1525,8 +1565,13 @@ class MainActivity : AppCompatActivity() {
             canvas.drawRect(0f, 0f, w, h, Paint().apply { shader = bgGrad })
             drawAppHeader(canvas, w, h)
             // Accent line under header
-            canvas.drawRect(w * 0.03f, h * 0.055f, w * 0.97f, h * 0.055f + 1.5f,
-                Paint().apply { color = android.graphics.Color.parseColor("#6C63FF"); alpha = 120 })
+            // Material accent gradient line
+        val accentGrad = android.graphics.LinearGradient(w * 0.03f, 0f, w * 0.97f, 0f,
+            android.graphics.Color.parseColor("#6C63FF"),
+            android.graphics.Color.parseColor("#00BCD4"),
+            android.graphics.Shader.TileMode.CLAMP)
+        canvas.drawRect(w * 0.03f, h * 0.055f, w * 0.97f, h * 0.055f + 2.5f,
+            Paint().apply { shader = accentGrad; alpha = 180 })
             // Factory reset button (bottom right)
             val frX2 = w - 30f
             val frY2 = h - 30f
@@ -1912,6 +1957,20 @@ class MainActivity : AppCompatActivity() {
                         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.028f })
                     canvas.drawText("TAP ANYWHERE TO REFRESH", w / 2, h * 0.85f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.026f; textAlign = Paint.Align.CENTER })
+                    drawBackButton(canvas, w, h)
+                }
+                15 -> {
+                    canvas.drawText("PROXIMITY SENSOR", w / 2, h * 0.18f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#80DEEA"); textSize = w * 0.042f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText(if (proximityNear) "\uD83D\uDC64 NEAR" else "\uD83D\uDC64 FAR", w / 2, h * 0.4f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (proximityNear) Color.parseColor("#4CAF50") else Color.parseColor("#C9D1D9"); textSize = w * 0.05f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText(if (proximityActive) "PLACE FINGER OVER TOP SENSOR" else "TAP TO ACTIVATE", w / 2, h * 0.55f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.026f; textAlign = Paint.Align.CENTER })
+                    val proxCol = if (proximityNear) Color.parseColor("#4CAF50") else Color.parseColor("#30363D")
+                    canvas.drawCircle(w / 2f, h * 0.72f, w * 0.12f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = proxCol; setShadowLayer(if (proximityNear) 20f else 0f, 0f, 0f, Color.parseColor("#4CAF50")) })
+                    canvas.drawText("EARPIECE / FOREHEAD", w / 2, h * 0.88f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.022f; textAlign = Paint.Align.CENTER })
                     drawBackButton(canvas, w, h)
                 }
                 6 -> {
