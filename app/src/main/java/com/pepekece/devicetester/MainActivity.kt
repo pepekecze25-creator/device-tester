@@ -497,15 +497,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun closeCamera() {
+        try { cam?.stopPreview() } catch (e: Exception) {}
         try { cam?.release(); cam = null } catch (e: Exception) {}
         try { backgroundThread?.quitSafely(); backgroundThread = null } catch (e: Exception) {}
         backgroundHandler = null
         deleteCapture()
         try {
-            val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup)
-            textureView?.let { root?.removeView(it) }
+            val tv = textureView
+            if (tv != null) {
+                tv.visibility = View.INVISIBLE
+                val parent = tv.parent as? ViewGroup
+                if (parent != null) parent.removeView(tv)
+                else {
+                    val root = (window.decorView as? ViewGroup) ?: (findViewById<View>(android.R.id.content) as? ViewGroup)
+                    root?.removeView(tv)
+                }
+            }
             textureView = null
-        } catch (e: Exception) {}
+        } catch (e: Exception) { Log.e("DT", "CloseCam", e) }
     }
 
     private fun camToggleFrontBack() {
@@ -517,12 +526,13 @@ class MainActivity : AppCompatActivity() {
             curFacing = target
         }
         curCamIdx = 0
+        closeCamera()
         openCurrentCamera()
     }
 
     private fun camNextLens() {
         val list = currentList()
-        if (list.size > 1) { curCamIdx = (curCamIdx + 1) % list.size; openCurrentCamera() }
+        if (list.size > 1) { curCamIdx = (curCamIdx + 1) % list.size; closeCamera(); openCurrentCamera() }
     }
 
     private fun camCycleRes() {
@@ -624,46 +634,104 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun camBtns(w: Float, h: Float): Map<String, RectF> {
-        val pad = w * 0.04f
-        val bh = h * 0.05f
         val m = mutableMapOf<String, RectF>()
-        var y = h * 0.60f
-        m["back"] = RectF(pad, y, w * 0.33f, y + bh)
-        m["lens"] = RectF(w * 0.35f, y, w * 0.60f, y + bh)
-        m["res"] = RectF(w * 0.62f, y, w - pad, y + bh)
-        y += bh + h * 0.012f
-        m["focus"] = RectF(pad, y, w * 0.47f, y + bh)
-        m["flash"] = RectF(w * 0.49f, y, w - pad, y + bh)
-        y += bh + h * 0.012f
-        m["zminus"] = RectF(pad, y, pad + bh, y + bh)
-        m["zval"] = RectF(pad + bh + w * 0.015f, y, w * 0.5f, y + bh)
-        m["zplus"] = RectF(w * 0.5f, y, w * 0.5f + bh, y + bh)
-        m["shutter"] = RectF(w - pad - bh, y, w - pad, y + bh)
+        val bottomY = h - h * 0.12f
+        val btnSize = w * 0.14f
+        // Bottom row: thumbnail (left), shutter (center), flip (right)
+        m["thumb"] = RectF(w * 0.05f, bottomY - btnSize * 0.7f, w * 0.05f + btnSize * 0.7f, bottomY)
+        val shutSize = w * 0.18f
+        m["shutter"] = RectF(w / 2 - shutSize / 2, bottomY - shutSize / 2, w / 2 + shutSize / 2, bottomY + shutSize / 2)
+        m["flip"] = RectF(w * 0.85f, bottomY - btnSize * 0.7f, w * 0.85f + btnSize * 0.7f, bottomY)
+        // Top row: flash, res, focus (small pills)
+        val topY = h * 0.06f
+        val pillW = w * 0.22f
+        val pillH = h * 0.035f
+        m["flash"] = RectF(w * 0.05f, topY, w * 0.05f + pillW, topY + pillH)
+        m["res"] = RectF(w * 0.38f, topY, w * 0.38f + pillW, topY + pillH)
+        m["focus"] = RectF(w * 0.71f, topY, w * 0.71f + pillW, topY + pillH)
+        // Zoom pills (middle area)
+        val zoomY = h * 0.82f
+        val zoomW = w * 0.16f
+        val zoomH = h * 0.035f
+        m["zminus"] = RectF(w * 0.2f, zoomY, w * 0.2f + zoomW, zoomY + zoomH)
+        m["zval"] = RectF(w * 0.38f, zoomY, w * 0.62f, zoomY + zoomH)
+        m["zplus"] = RectF(w * 0.6f, zoomY, w * 0.6f + zoomW, zoomY + zoomH)
         return m
     }
 
     private fun drawCamControls(canvas: Canvas, w: Float, h: Float) {
         val btns = camBtns(w, h)
-        fun label(r: RectF, txt: String, col: String, size: Float = w * 0.026f) {
-            canvas.drawRoundRect(r, 10f, 10f, Paint().apply { color = Color.parseColor("#1A2027") })
-            canvas.drawRoundRect(r, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.parseColor(col)
-            })
-            canvas.drawText(txt, r.centerX(), r.centerY() + r.height() * 0.35f,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor(col); textSize = size; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+        // Semi-transparent bottom bar
+        val barY = h - h * 0.14f
+        canvas.drawRect(0f, barY, w, h, Paint().apply { color = android.graphics.Color.argb(180, 15, 15, 20) })
+        // Top bar
+        canvas.drawRect(0f, 0f, w, h * 0.05f, Paint().apply { color = android.graphics.Color.argb(120, 15, 15, 20) })
+
+        // TOP: Flash pill
+        val flashR = btns["flash"]!!
+        val flashCol = if (camFlashMode == "OFF") "#8B949E" else "#FFC107"
+        canvas.drawRoundRect(flashR, 12f, 12f, Paint().apply { color = android.graphics.Color.argb(160, 25, 30, 40) })
+        canvas.drawText(when(camFlashMode){"OFF"->"\u26A0 OFF";"ON"->"\u26A0 ON";else->"\u26A0 TORCH"}, flashR.centerX(), flashR.centerY() + 6f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor(flashCol); textSize = w * 0.024f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+        // TOP: Resolution pill
+        val resR = btns["res"]!!
+        canvas.drawRoundRect(resR, 12f, 12f, Paint().apply { color = android.graphics.Color.argb(160, 25, 30, 40) })
+        canvas.drawText("${camResMP()}MP", resR.centerX(), resR.centerY() + 6f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF9800"); textSize = w * 0.024f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+        // TOP: Focus pill
+        val focusR = btns["focus"]!!
+        canvas.drawRoundRect(focusR, 12f, 12f, Paint().apply { color = android.graphics.Color.argb(160, 25, 30, 40) })
+        canvas.drawText("FOCUS: $camFocus", focusR.centerX(), focusR.centerY() + 6f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E040FB"); textSize = w * 0.022f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+
+        // ZOOM PILLS
+        val zvalR = btns["zval"]!!
+        val zoomTxt = if (camMaxZoom > 0) "${if (camZoom == 0) "1" else camZoom}x" else "N/A"
+        canvas.drawRoundRect(zvalR, 12f, 12f, Paint().apply { color = android.graphics.Color.argb(140, 25, 30, 40) })
+        canvas.drawText(zoomTxt, zvalR.centerX(), zvalR.centerY() + 6f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (camMaxZoom > 0) Color.parseColor("#C9D1D9") else Color.parseColor("#4A5568"); textSize = w * 0.026f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+        if (camMaxZoom > 0) {
+            canvas.drawText("\u2212", btns["zminus"]!!.centerX(), btns["zminus"]!!.centerY() + 6f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.03f; textAlign = Paint.Align.CENTER })
+            canvas.drawText("+", btns["zplus"]!!.centerX(), btns["zplus"]!!.centerY() + 6f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.03f; textAlign = Paint.Align.CENTER })
         }
-        label(btns["back"]!!, if (curFacing == 1) "\u2192 BACK" else "\u2192 FRONT", "#64B5F6")
-        label(btns["lens"]!!, "LENS \u25C6", "#4CAF50")
-        label(btns["res"]!!, "${camResMP()}MP $\u25c6", "#FF9800")
-        label(btns["focus"]!!, "FOCUS: $camFocus", "#E040FB")
-        label(btns["flash"]!!, "FLASH: $camFlashMode", "#FFC107")
-        label(btns["zminus"]!!, "\u2212", "#C9D1D9")
-        label(btns["zval"]!!, "ZOOM ${camZoom} ${if (camMaxZoom > 0) "/$camMaxZoom" else ""}", "#C9D1D9")
-        label(btns["zplus"]!!, "+", "#C9D1D9")
-        val s = btns["shutter"]!!
-        canvas.drawOval(s, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F44336") })
-        canvas.drawText("SHOOT", s.centerX(), s.centerY() + s.height() * 0.32f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = s.height() * 0.34f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+
+        // BOTTOM: Thumbnail (left)
+        val thumbR = btns["thumb"]!!
+        canvas.drawRoundRect(thumbR, 8f, 8f, Paint().apply { color = Color.parseColor("#2D3748") })
+        thumb?.let {
+            canvas.drawBitmap(it, null, RectF(thumbR.left + 2, thumbR.top + 2, thumbR.right - 2, thumbR.bottom - 2), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        canvas.drawRoundRect(thumbR, 8f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.5f; color = Color.parseColor("#4A5568")
+        })
+
+        // BOTTOM: Shutter (big white circle - iPhone style)
+        val shutR = btns["shutter"]!!
+        val shutCx = shutR.centerX()
+        val shutCy = shutR.centerY()
+        val shutR2 = shutR.width() * 0.45f
+        // Outer ring
+        canvas.drawCircle(shutCx, shutCy, shutR2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 4f; color = Color.WHITE
+        })
+        // Inner fill
+        canvas.drawCircle(shutCx, shutCy, shutR2 - 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F0F0F0")
+        })
+
+        // BOTTOM: Flip camera (right) - circle with arrows
+        val flipR = btns["flip"]!!
+        val flipCx = flipR.centerX()
+        val flipCy = flipR.centerY()
+        val flipR2 = flipR.width() * 0.45f
+        canvas.drawCircle(flipCx, flipCy, flipR2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2.5f; color = Color.parseColor("#C9D1D9")
+        })
+        // Draw simple flip arrow
+        canvas.drawText("\u21C4", flipCx, flipCy + 8f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.035f; textAlign = Paint.Align.CENTER })
     }
 
     // ---------- MENU (grid of square icon tiles) ----------
@@ -786,6 +854,22 @@ class MainActivity : AppCompatActivity() {
             for (id in cm?.cameraIdList ?: emptyArray()) {
                 try { cm?.setTorchMode(id, false) } catch (e: Exception) {}
             }
+        } catch (e: Exception) {}
+    }
+
+    private fun restoreBrightness() {
+        try {
+            val p = window.attributes
+            p.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = p
+        } catch (e: Exception) {}
+    }
+
+    private fun forceFullBrightness() {
+        try {
+            val p = window.attributes
+            p.screenBrightness = 1f
+            window.attributes = p
         } catch (e: Exception) {}
     }
 
@@ -943,6 +1027,7 @@ class MainActivity : AppCompatActivity() {
             stopSpeaker()
             if (selectedTest == 9) stopMic()
             stopBrightness()
+            restoreBrightness()
             stopVibration()
             stopFlash()
             selectedTest = 0
@@ -1280,21 +1365,17 @@ class MainActivity : AppCompatActivity() {
                 7 -> {
                     if (e.action == MotionEvent.ACTION_DOWN) {
                         val btns = camBtns(w, h)
-                        val ts = w * 0.12f
-                        val tx = w - ts - w * 0.03f
-                        val ty = h * 0.10f
-                        if (thumb != null && RectF(tx, ty, tx + ts, ty + ts).contains(e.x, e.y)) {
-                            deleteCapture(); invalidateView(); return true
+                        if (btns["thumb"]!!.contains(e.x, e.y)) {
+                            if (thumb != null) { deleteCapture(); invalidateView() }
                         }
-                        if (btns["back"]!!.contains(e.x, e.y)) camToggleFrontBack()
-                        else if (btns["lens"]!!.contains(e.x, e.y)) camNextLens()
+                        else if (btns["flip"]!!.contains(e.x, e.y)) camToggleFrontBack()
+                        else if (btns["shutter"]!!.contains(e.x, e.y)) camCapture()
+                        else if (btns["flash"]!!.contains(e.x, e.y)) camCycleFlash()
                         else if (btns["res"]!!.contains(e.x, e.y)) camCycleRes()
                         else if (btns["focus"]!!.contains(e.x, e.y)) camCycleFocus()
-                        else if (btns["flash"]!!.contains(e.x, e.y)) camCycleFlash()
                         else if (btns["zminus"]!!.contains(e.x, e.y)) camZoom(-1)
                         else if (btns["zplus"]!!.contains(e.x, e.y)) camZoom(1)
-                        else if (btns["shutter"]!!.contains(e.x, e.y)) camCapture()
-                        else if (e.y < h * 0.55f) camTapFocus(e.x, e.y)
+                        else if (e.y > h * 0.5f && e.y < h * 0.85f) camTapFocus(e.x, e.y)
                     }
                     return true
                 }
