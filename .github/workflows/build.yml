@@ -65,20 +65,26 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Purrin-Phone-Tester.apk
-          tag_name: v3.1
-          name: "Purrin Phone Tester v3.1"
+          tag_name: v3.5
+          name: "Purrin Phone Tester v3.5"
           body: |
-            ## Purrin Phone Tester v3.1
+            ## Purrin Phone Tester v3.5
 
             A 100% local, privacy-friendly Android hardware & device diagnostic. No ads, no accounts, no network, no data leaves the phone.
 
-            ### What's new in v3.1
-            - **NEW UI: Modern gradient tiles with stagger fade-in animations**
-            - Fixed: Brightness test now reliably stops when you leave
-            - Speaker test is now a TOGGLE (tap to play/stop, loops tones)
-            - IMEI + barcode: only shown when actually available
-            - Gradient background + accent line for modern look
-            - New icon-tile menu (square buttons, app logo header on every screen)
+            ### What's new in v3.5
+            - **v3.5: Critical fixes + new tests**
+            - Fixed: Camera orientation (was upside down)
+            - Fixed: Camera UI controls no longer block preview
+            - Fixed: Vibration + Flashlight UI state (was showing ON when OFF)
+            - Fixed: Camera switching (front/back now works)
+            - NEW: Proximity Sensor test (earpiece/forehead detection)
+            - NEW: 15 total tests in one app
+            - Material UI: gradient accent line, modern tile design
+            - iPhone-style camera interface
+            - Full-screen display test with auto 100% brightness
+            - Speaker toggle with looping tones
+            - All previous fixes (brightness, speaker, IMEI, etc.)
             - Full camera rework: bounded preview (not stretched across the screen), Front/Back + lens switch, per-camera zoom, tap-to-focus, focus mode, flash (Off/On/Torch), and a live resolution (MP) switcher that reads the phone's real main-sensor sizes
             - Camera capture is automatically deleted when you leave the camera (only a small thumbnail shows while you are on it)
             - New tests: Vibration, Flashlight, Charger (status, voltage mV, current mA, power W, source)
