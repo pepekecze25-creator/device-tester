@@ -872,7 +872,7 @@ class MainActivity : AppCompatActivity() {
                         val toneCode = when (patternIdx % 3) {
                             0 -> ToneGenerator.TONE_PROP_BEEP
                             1 -> ToneGenerator.TONE_PROP_BEEP2
-                            else -> ToneGenerator.TONE_DIAL
+                            else -> ToneGenerator.TONE_RING
                         }
                         toneGen?.startTone(toneCode, 400)
                         patternIdx++
