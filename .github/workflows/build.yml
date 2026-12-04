@@ -1,5 +1,8 @@
 name: Build APK
 
+env:
+  APP_VERSION: "3.6"
+
 on:
   push:
     branches: [main, master]
@@ -65,23 +68,24 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Purrin-Phone-Tester.apk
-          tag_name: v3.5
-          name: "Purrin Phone Tester v3.5"
+          tag_name: v${{ env.APP_VERSION }}
+          name: "Purrin Phone Tester v${{ env.APP_VERSION }}"
           body: |
-            ## Purrin Phone Tester v3.5
+            ## Purrin Phone Tester v3.6
 
             A 100% local, privacy-friendly Android hardware & device diagnostic. No ads, no accounts, no network, no data leaves the phone.
 
-            ### What's new in v3.5
-            - **v3.5: Critical fixes + new tests**
+            ### What's new in v3.6
+            - **v3.6: Bluetooth Scan test + camera fixes + proper version updates**
+            - NEW: BT SCAN test (scans for nearby Bluetooth devices, shows name + MAC)
+            - Bluetooth runtime permissions requested properly (BLUETOOTH_SCAN/CONNECT on Android 12+)
+            - Every build now has a unique versionCode -> Android always allows updating
+            - Fixed: Camera switching (front/back) with longer release delay + retry
+            - Fixed: Captured photo can now be opened (FileProvider)
             - Fixed: Camera orientation (was upside down)
-            - Fixed: Camera UI controls no longer block preview
             - Fixed: Vibration + Flashlight UI state (was showing ON when OFF)
-            - Fixed: Camera switching (front/back now works)
             - NEW: Proximity Sensor test (earpiece/forehead detection)
-            - NEW: 15 total tests in one app
-            - Material UI: gradient accent line, modern tile design
-            - iPhone-style camera interface
+            - Material UI: gradient background on all test screens
             - Full-screen display test with auto 100% brightness
             - Speaker toggle with looping tones
             - All previous fixes (brightness, speaker, IMEI, etc.)
