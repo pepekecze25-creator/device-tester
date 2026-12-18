@@ -28,6 +28,9 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.telephony.TelephonyManager
+import android.webkit.WebView
+import android.webkit.WebSettings
+import android.webkit.JavascriptInterface
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
@@ -918,6 +921,78 @@ class MainActivity : AppCompatActivity() {
         btScanHandler = null
     }
 
+    // ---------- GPU 3D (WebGL2 v14, id 17) ----------
+    private var webglView: WebView? = null
+    private var webglReady = false
+    private var webglGpu = ""
+    private var webglFps = 0.0
+    private var webglMin = 0.0
+    private var webglObjects = 0
+    private var webglShadow = true
+    private var webglRefl = true
+    private var webglQuality = true
+    private var webglFpsTick = 0L
+
+    private inner class GlBridge {
+        @JavascriptInterface
+        fun report(json: String) {
+            try {
+                val o = org.json.JSONObject(json)
+                webglReady = true
+                webglGpu = o.optString("gpu", "")
+                webglFps = o.optDouble("fps", 0.0)
+                webglMin = o.optDouble("min", 0.0)
+                webglObjects = o.optInt("objects", 0)
+                webglShadow = o.optBoolean("shadow", true)
+                webglRefl = o.optBoolean("refl", true)
+                webglQuality = o.optBoolean("quality", true)
+            } catch (e: Exception) {}
+        }
+        @JavascriptInterface
+        fun ready() { webglReady = true }
+    }
+
+    private fun ensureWebglView(): WebView {
+        webglView?.let { return it }
+        val v = WebView(this)
+        v.settings.javaScriptEnabled = true
+        v.settings.domStorageEnabled = true
+        v.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        v.settings.allowFileAccess = true
+        v.setBackgroundColor(Color.parseColor("#05070f"))
+        v.addJavascriptInterface(GlBridge(), "Android")
+        webglView = v
+        return v
+    }
+
+    private fun openWebgl() {
+        webglReady = false
+        webglGpu = ""; webglFps = 0.0; webglMin = 0.0; webglObjects = 0
+        webglShadow = true; webglRefl = true; webglQuality = true
+        val v = ensureWebglView()
+        try {
+            val dir = java.io.File(filesDir, "webgl")
+            dir.mkdirs()
+            val f = java.io.File(dir, "scene.html")
+            assets.open("webgl/scene.html").use { ins -> f.outputStream().use { ins.copyTo(it) } }
+            v.loadUrl("file://" + f.absolutePath)
+        } catch (e: Exception) {
+            webglGpu = "LOAD ERR: ${e.message}"
+        }
+    }
+
+    private fun closeWebgl() {
+        try { webglView?.stopLoading() } catch (e: Exception) {}
+    }
+
+    private fun webglJs(js: String) {
+        try { webglView?.evaluateJavascript(js, null) } catch (e: Exception) {}
+    }
+
+    private fun webglToggleShadow() { webglShadow = !webglShadow; webglJs("window.__purrinToggle && window.__purrinToggle('shadow');") }
+    private fun webglToggleRefl() { webglRefl = !webglRefl; webglJs("window.__purrinToggle && window.__purrinToggle('refl');") }
+    private fun webglToggleQuality() { webglQuality = !webglQuality; webglJs("window.__purrinToggle && window.__purrinToggle('quality');") }
+
     // ---------- MENU (grid of square icon tiles) ----------
     private data class MenuTile(val id: Int, val label: String, val icon: String, val color: Int)
     private val menuItems = listOf(
@@ -936,7 +1011,8 @@ class MainActivity : AppCompatActivity() {
         MenuTile(13, "TORCH", "\uD83D\uDD26", Color.parseColor("#FFC107")),
         MenuTile(14, "CHARGER", "\uD83D\uDD0C", Color.parseColor("#26A69A")),
         MenuTile(15, "PROXIMITY", "\uD83D\uDC64", Color.parseColor("#80DEEA")),
-        MenuTile(16, "BT SCAN", "\uD83D\uDF66", Color.parseColor("#42A5F5"))
+        MenuTile(16, "BT SCAN", "\uD83D\uDF66", Color.parseColor("#42A5F5")),
+        MenuTile(17, "GPU 3D", "\uD83C\uDFAE", Color.parseColor("#00E5FF"))
     )
 
     private fun menuRects(w: Float, h: Float, pad: Float): List<RectF> {
@@ -1207,6 +1283,7 @@ class MainActivity : AppCompatActivity() {
         try { stopVibration() } catch (e: Exception) {}
         try { stopFlash() } catch (e: Exception) {}
         try { closeCamera() } catch (e: Exception) {}
+        try { closeWebgl(); webglView?.destroy(); webglView = null } catch (e: Exception) {}
         super.onDestroy()
     }
 
@@ -2149,6 +2226,50 @@ class MainActivity : AppCompatActivity() {
                     // Tap hint
                     canvas.drawText(if (btScanActive) "TAP TO STOP" else "TAP TO SCAN", w / 2, h * 0.92f,
                         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.026f; textAlign = Paint.Align.CENTER })
+                    drawBackButton(canvas, w, h)
+                }
+                17 -> {
+                    // WebGL view kreslená jako bitmapu přes Canvas (funguje i se starými SDK)
+                    val v = webglView
+                    if (v != null && v.width > 0 && v.height > 0) {
+                        val bmp = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888)
+                        val cv = android.graphics.Canvas(bmp)
+                        v.draw(cv)
+                        val dst = RectF(0f, 0f, w, h - h * 0.12f)
+                        val src = RectF(0f, 0f, v.width.toFloat(), v.height.toFloat())
+                        canvas.drawBitmap(bmp, src, dst, null)
+                    } else {
+                        canvas.drawText("LOADING 3D SCENE...", w / 2, h * 0.4f,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.03f; textAlign = Paint.Align.CENTER })
+                    }
+                    // HUD panel
+                    val hudTop = h * 0.10f
+                    canvas.drawRoundRect(RectF(pad, hudTop, w - pad, hudTop + h * 0.13f), 12f, 12f,
+                        Paint().apply { color = Color.parseColor("#CC0A0E18") })
+                    val gpuTxt = if (webglGpu.isNotEmpty()) webglGpu else "..."
+                    val gpuShort = if (gpuTxt.length > 42) gpuTxt.substring(0, 40) + ".." else gpuTxt
+                    canvas.drawText("GPU 3D  " + gpuShort, pad + w * 0.02f, hudTop + h * 0.035f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#9ADCFF"); textSize = w * 0.026f; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText("FPS: %.1f  min: %.1f  objects: %d".format(webglFps, webglMin, webglObjects),
+                        pad + w * 0.02f, hudTop + h * 0.075f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D1D9"); textSize = w * 0.026f })
+                    canvas.drawText("S: " + (if (webglShadow) "ZAP" else "VYP") + "   R: " + (if (webglRefl) "ZAP" else "VYP") + "   Q: " + (if (webglQuality) "VYS" else "NIZ"),
+                        pad + w * 0.02f, hudTop + h * 0.115f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B949E"); textSize = w * 0.026f })
+                    // Spodni pásky - tlacitka
+                    val bandY = h - h * 0.12f
+                    val third = w / 3f
+                    val bPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#161B22") }
+                    canvas.drawRect(0f, bandY, third, h, bPaint)
+                    canvas.drawRect(third, bandY, third * 2, h, bPaint)
+                    canvas.drawRect(third * 2, bandY, w, h, bPaint)
+                    val btnCol = Color.parseColor("#9ADCFF")
+                    canvas.drawText(if (webglShadow) "STINY: ZAP" else "STINY: VYP", third / 2, bandY + h * 0.075f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = btnCol; textSize = w * 0.028f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText(if (webglRefl) "ODRAZY: ZAP" else "ODRAZY: VYP", third * 1.5f, bandY + h * 0.075f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = btnCol; textSize = w * 0.028f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
+                    canvas.drawText(if (webglQuality) "KVALITA: VYS" else "KVALITA: NIZ", third * 2.5f, bandY + h * 0.075f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = btnCol; textSize = w * 0.028f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD })
                     drawBackButton(canvas, w, h)
                 }
                 6 -> {

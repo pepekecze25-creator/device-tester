@@ -1,7 +1,7 @@
 name: Build APK
 
 env:
-  APP_VERSION: "3.6"
+  APP_VERSION: "3.7"
 
 on:
   push:
@@ -71,32 +71,19 @@ jobs:
           tag_name: v${{ env.APP_VERSION }}
           name: "Purrin Phone Tester v${{ env.APP_VERSION }}"
           body: |
-            ## Purrin Phone Tester v3.6
+            ## Purrin Phone Tester v3.7
 
-            A 100% local, privacy-friendly Android hardware & device diagnostic. No ads, no accounts, no network, no data leaves the phone.
+            A 100% local, privacy-friendly Android hardware & device diagnostic. No ads, no accounts, no data leaves the phone.
 
-            ### What's new in v3.6
-            - **v3.6: Bluetooth Scan test + camera fixes + proper version updates**
-            - NEW: BT SCAN test (scans for nearby Bluetooth devices, shows name + MAC)
-            - Bluetooth runtime permissions requested properly (BLUETOOTH_SCAN/CONNECT on Android 12+)
-            - Every build now has a unique versionCode -> Android always allows updating
-            - Fixed: Camera switching (front/back) with longer release delay + retry
-            - Fixed: Captured photo can now be opened (FileProvider)
-            - Fixed: Camera orientation (was upside down)
-            - Fixed: Vibration + Flashlight UI state (was showing ON when OFF)
-            - NEW: Proximity Sensor test (earpiece/forehead detection)
-            - Material UI: gradient background on all test screens
-            - Full-screen display test with auto 100% brightness
-            - Speaker toggle with looping tones
-            - All previous fixes (brightness, speaker, IMEI, etc.)
-            - Full camera rework: bounded preview (not stretched across the screen), Front/Back + lens switch, per-camera zoom, tap-to-focus, focus mode, flash (Off/On/Torch), and a live resolution (MP) switcher that reads the phone's real main-sensor sizes
-            - Camera capture is automatically deleted when you leave the camera (only a small thumbnail shows while you are on it)
-            - New tests: Vibration, Flashlight, Charger (status, voltage mV, current mA, power W, source)
-            - Device Info now shows Model (e.g. S22 Ultra), Android version + API, display resolution, plus CPU/RAM/storage/IMEI/operator
-            - Speaker tone + sensitive mic level meter + drawing multi-touch
+            ### What's new in v3.7
+            - NEW: **GPU 3D test** - WebGL2 scene with 56 objects, shadow mapping + planar reflections
+            - Live FPS / min FPS / object count + GPU renderer name in HUD
+            - On-screen buttons to toggle Shadows / Reflections / Quality (DPR)
+            - Runs fully offline from bundled assets (no internet needed)
+            - All previous tests unchanged (BT scan, proximity, camera, charger, etc.)
 
             ### All tests
-            Speaker, Microphone, Drawing/Touch, Numbers, Cellular, GPS, Camera, Brightness, Device Info, Vibration, Flashlight, Charger
+            Touch, Speaker, Network, Display, Buttons, GPS, Camera, Cellular, Mic, Brightness, Info, Vibrate, Torch, Charger, Proximity, BT Scan, GPU 3D
 
             ### Privacy
             Everything runs on-device. Camera capture is deleted on exit. No telemetry, no analytics, no ad SDK.
